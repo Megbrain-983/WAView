@@ -89,10 +89,11 @@ public final class CaptureService extends NotificationListenerService {
         if (!"com.whatsapp".equals(packageName) && !"com.whatsapp.w4b".equals(packageName)) {
             return;
         }
-        if (MediaArchive.configured(this)) MediaArchive.request(this, 2000, null);
-
         long generation = GENERATION.get();
         try {
+            if (!isBackgroundStatus(posted.getNotification()) && MediaArchive.configured(this)) {
+                MediaArchive.request(this, 2000, null);
+            }
             List<MessageStore.Preview> previews = extract(posted);
             if (diagnosticsEnabled()) {
                 int attachments = 0;
@@ -173,6 +174,10 @@ public final class CaptureService extends NotificationListenerService {
             return previews;
         }
 
+        if (isBackgroundStatus(notification)) {
+            diagnostic("background status skipped");
+            return previews;
+        }
         String body = text(extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
         if (body.isEmpty()) {
             body = text(extras.getCharSequence(Notification.EXTRA_TEXT));
@@ -184,6 +189,13 @@ public final class CaptureService extends NotificationListenerService {
         if (extras.containsKey(Notification.EXTRA_PICTURE)
                 || extras.containsKey(Notification.EXTRA_PICTURE_ICON)) reportOmittedUri();
         return previews;
+    }
+
+    private static boolean isBackgroundStatus(Notification notification) {
+        if (notification == null || Notification.CATEGORY_MESSAGE.equals(notification.category)) return false;
+        return Notification.CATEGORY_SERVICE.equals(notification.category)
+                || Notification.CATEGORY_PROGRESS.equals(notification.category)
+                || (notification.flags & (Notification.FLAG_FOREGROUND_SERVICE | Notification.FLAG_ONGOING_EVENT)) != 0;
     }
 
     private static void reportOmittedUri() {

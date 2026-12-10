@@ -53,13 +53,14 @@ public final class MediaProbe extends Instrumentation {
             checkCopy("temporary", true);
             MessageStore.Preview text = preview(null);
             require(text.mediaPath == null && "Synthetic preview".equals(text.body), "Omitted URI");
+            checkBackgroundStatus();
             checkQueuedBurst();
             checkCancellation();
             MediaRecoveryProbe.prepare(getTargetContext());
             Files.write(new File(stagingDir(), "interrupted.part").toPath(), new byte[]{1});
             result.putString("stream", "Media probe passed: readable bytes, omitted URI, provider denial, "
                     + "missing file, empty stream, bounded burst, replay, cancellation, ZIP rollback and repair, "
-                    + "and archive row repair.\n");
+                    + "archive row repair, and background-status filtering.\n");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
             result.putString("stream", "Media probe failed: " + failure + "\n");
@@ -199,10 +200,29 @@ public final class MediaProbe extends Instrumentation {
         Notification notification = new Notification.Builder(getTargetContext(), "probe")
                 .setStyle(new Notification.MessagingStyle("Synthetic recipient").addMessage(message))
                 .build();
+        return CaptureService.extract(posted(notification)).get(0);
+    }
+
+    private void checkBackgroundStatus() {
+        String status = "Checking for new messages";
+        Notification.Builder builder = new Notification.Builder(getTargetContext(), "probe")
+                .setContentTitle("Synthetic chat").setContentText(status);
+        Notification service = builder.setCategory(Notification.CATEGORY_SERVICE).build();
+        require(CaptureService.extract(posted(service)).isEmpty(), "Service notice saved as a preview");
+
+        Notification ongoing = builder.setCategory(null).setOngoing(true).build();
+        require(CaptureService.extract(posted(ongoing)).isEmpty(), "Ongoing status saved as a preview");
+
+        Notification message = builder.setCategory(Notification.CATEGORY_MESSAGE).build();
+        List<MessageStore.Preview> rows = CaptureService.extract(posted(message));
+        require(rows.size() == 1 && status.equals(rows.get(0).body), "Real message with status text was lost");
+    }
+
+    private StatusBarNotification posted(Notification notification) {
         String pkg = getTargetContext().getPackageName();
         StatusBarNotification posted = new StatusBarNotification(pkg, pkg, 1, "probe",
                 android.os.Process.myUid(), 0, 0, notification, android.os.Process.myUserHandle(), 1);
-        return CaptureService.extract(posted).get(0);
+        return posted;
     }
 
     private static void require(boolean condition, String message) {
