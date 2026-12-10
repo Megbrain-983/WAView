@@ -6,7 +6,10 @@ public final class DashboardQueries {
         System.out.println(MessageStore.conversationListSql(true));
         System.out.println(MessageStore.historySql(false));
         System.out.println(MessageStore.historySql(true));
-        System.out.println(MessageStore.attachmentsSql());
+        for (MessageStore.AttachmentType type : MessageStore.AttachmentType.values()) {
+            System.out.println(MessageStore.attachmentsSql(type));
+        }
+        System.out.println(MessageStore.storageSummarySql());
         System.out.println(MessageStore.setupTextSql());
         System.out.println(MessageStore.setupPhotosSql(false));
         System.out.println(MessageStore.setupPhotosSql(true));

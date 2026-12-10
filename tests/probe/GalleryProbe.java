@@ -1,0 +1,182 @@
+package dev.waview.app;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.app.UiAutomation;
+import android.content.Context;
+import android.content.Intent;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.EditText;
+import android.widget.ListView;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+
+import static dev.waview.app.MessageStore.AttachmentType.VIDEO;
+import static dev.waview.app.MessageStore.Availability.*;
+
+final class GalleryProbe {
+    private GalleryProbe() {}
+
+    static void run(Instrumentation instrumentation) throws Exception {
+        Context context = instrumentation.getTargetContext();
+        CaptureService.STORAGE.submit(() -> {
+            seed(context);
+            return null;
+        }).get(10, TimeUnit.SECONDS);
+        UiAutomation automation = instrumentation.getUiAutomation();
+        Instrumentation.ActivityMonitor monitor =
+                instrumentation.addMonitor(MainActivity.class.getName(), null, false);
+        Activity activity = instrumentation.startActivitySync(new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            await(() -> find(automation, "Notification access required") != null, "Permission state");
+            await(() -> findPrefix(automation, "16 saved previews") != null, "Home storage summary");
+            instrumentation.runOnMainSync(() -> findView(activity.getWindow().getDecorView(), EditText.class)
+                    .setText("Synthetic gallery"));
+            await(() -> find(automation, "1 matching conversation") != null, "Home search");
+            press(automation, "Media");
+            press(automation, "All types");
+            press(automation, "Videos");
+            press(automation, "Any availability");
+            press(automation, "Unavailable");
+            await(() -> find(automation, "Saved attachment is missing") != null, "Missing video filter");
+
+            press(automation, "Videos");
+            press(automation, "Photos");
+            await(() -> find(automation, "No matching attachments") != null, "Filtered empty state");
+            press(automation, "Reset filters");
+            await(() -> find(automation, "All types") != null, "Reset type");
+            await(() -> find(automation, "Any availability") != null, "Reset availability");
+
+            press(automation, "All types");
+            press(automation, "Videos");
+            press(automation, "Any availability");
+            press(automation, "Saved files");
+            await(() -> findPrefix(automation, "Gallery clip") != null, "Saved videos");
+            instrumentation.runOnMainSync(() -> findView(activity.getWindow().getDecorView(), ListView.class)
+                    .setSelectionFromTop(5, 0));
+            await(() -> position(instrumentation, activity) > 0, "Gallery scroll");
+            instrumentation.runOnMainSync(activity::recreate);
+            await(() -> activity.isDestroyed(), "Activity recreation");
+            await(() -> find(automation, "Videos") != null && find(automation, "Saved files") != null,
+                    "Restored filter labels");
+            await(() -> {
+                AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+                AccessibilityNodeInfo feed = root == null ? null : listNode(root);
+                return feed != null && findNode(feed, "Saved attachments", false) == null
+                        && findNode(feed, "Gallery clip", true) != null;
+            }, "Restored gallery scroll");
+            press(automation, "Home");
+            await(() -> find(automation, "1 matching conversation") != null, "Restored search query");
+            press(automation, "Media");
+            await(() -> find(automation, "Videos") != null && find(automation, "Saved files") != null,
+                    "Filters after changing tabs");
+        } finally {
+            Activity current = monitor.getLastActivity();
+            instrumentation.removeMonitor(monitor);
+            instrumentation.runOnMainSync(() -> (current == null ? activity : current).finish());
+        }
+    }
+
+    private static void seed(Context context) throws Exception {
+        MessageStore store = MessageStore.get(context);
+        File dir = new File(context.getFilesDir(), "media");
+        Files.createDirectories(dir.toPath());
+        File saved = new File(dir, "media-800001.bin");
+        File empty = new File(dir, "media-800002.bin");
+        Files.write(saved.toPath(), ProbeProvider.SAMPLE);
+        Files.write(empty.toPath(), new byte[0]);
+        store.save(Arrays.asList(video(30, new File(dir, "media-800003.bin").getPath()),
+                video(29, empty.getPath()), video(28, saved.getPath())));
+        require(store.attachments(VIDEO, SAVED, 1).get(0).messageTime == 28,
+                "Saved filter limited candidates before checking their files");
+        List<MessageStore.Preview> unavailable = store.attachments(VIDEO, UNAVAILABLE, 10);
+        require(unavailable.size() == 2
+                && unavailable.get(0).mediaState == MediaFiles.State.MISSING
+                && unavailable.get(1).mediaState == MediaFiles.State.INCOMPLETE, "Unavailable filter");
+        for (int i = 1; i <= 13; i++) store.save(Collections.singletonList(video(i, saved.getPath())));
+        MessageStore.StorageSummary summary = store.storageInfo();
+        require(summary.previews == 16 && summary.attachmentBytes == ProbeProvider.SAMPLE.length
+                && summary.lastNotification == 30, "Real storage and capture totals");
+    }
+
+    private static MessageStore.Preview video(long time, String path) {
+        return new MessageStore.Preview("gallery", "com.whatsapp", "Synthetic gallery", "Fixture",
+                "Gallery clip " + time, time, time, path, "video/mp4", "notification");
+    }
+
+    private static int position(Instrumentation instrumentation, Activity activity) {
+        AtomicInteger result = new AtomicInteger();
+        instrumentation.runOnMainSync(() ->
+                result.set(findView(activity.getWindow().getDecorView(), ListView.class).getFirstVisiblePosition()));
+        return result.get();
+    }
+
+    private static <T extends View> T findView(View view, Class<T> type) {
+        if (type.isInstance(view)) return type.cast(view);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                T result = findView(group.getChildAt(i), type);
+                if (result != null) return result;
+            }
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo listNode(AccessibilityNodeInfo node) {
+        if ("android.widget.ListView".contentEquals(node.getClassName())) return node;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            AccessibilityNodeInfo result = child == null ? null : listNode(child);
+            if (result != null) return result;
+        }
+        return null;
+    }
+
+    private static void press(UiAutomation automation, String label) {
+        await(() -> find(automation, label) != null, "Missing control " + label);
+        AccessibilityNodeInfo node = find(automation, label);
+        while (node != null && !node.isClickable()) node = node.getParent();
+        require(node != null && node.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Click " + label);
+    }
+
+    private static AccessibilityNodeInfo find(UiAutomation automation, String label) {
+        return findNode(automation.getRootInActiveWindow(), label, false);
+    }
+
+    private static AccessibilityNodeInfo findPrefix(UiAutomation automation, String label) {
+        return findNode(automation.getRootInActiveWindow(), label, true);
+    }
+
+    private static AccessibilityNodeInfo findNode(AccessibilityNodeInfo node, String label, boolean prefix) {
+        if (node == null) return null;
+        CharSequence text = node.getText();
+        if (text != null && (prefix ? text.toString().startsWith(label) : label.contentEquals(text))) return node;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo match = findNode(node.getChild(i), label, prefix);
+            if (match != null) return match;
+        }
+        return null;
+    }
+
+    private static void await(BooleanSupplier condition, String message) {
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        while (!condition.getAsBoolean() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50);
+        require(condition.getAsBoolean(), message);
+    }
+
+    private static void require(boolean valid, String message) {
+        if (!valid) throw new AssertionError(message);
+    }
+}

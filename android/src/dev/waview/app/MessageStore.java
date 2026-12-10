@@ -221,13 +221,30 @@ final class MessageStore extends SQLiteOpenHelper {
                 + (searching ? " AND " + MATCH : "") + " ORDER BY message_time DESC,id DESC LIMIT ?";
     }
 
-    List<Preview> attachments(int limit) {
-        return queryPreviews(attachmentsSql(), new String[]{Integer.toString(limit)});
+    enum AttachmentType { ALL, PHOTO, VIDEO, OTHER }
+    enum Availability { ANY, SAVED, UNAVAILABLE }
+
+    List<Preview> attachments(AttachmentType type, Availability availability, int limit) {
+        String sql = attachmentsSql(type);
+        if (availability == Availability.ANY) {
+            return queryPreviews(sql + " LIMIT ?", new String[]{Integer.toString(limit)});
+        }
+        return queryPreviews(sql, null, availability, limit);
     }
 
-    static String attachmentsSql() {
-        return "SELECT " + FIELDS + " FROM previews WHERE media_path IS NOT NULL OR media_mime IS NOT NULL"
-                + " ORDER BY media_path IS NULL,message_time DESC,id DESC LIMIT ?";
+    static String attachmentsSql(AttachmentType type) {
+        String condition;
+        switch (type) {
+            case PHOTO: condition = " AND media_mime LIKE 'image/%'"; break;
+            case VIDEO: condition = " AND media_mime LIKE 'video/%'"; break;
+            case OTHER:
+                condition = " AND (media_mime IS NULL OR (media_mime NOT LIKE 'image/%'"
+                        + " AND media_mime NOT LIKE 'video/%'))";
+                break;
+            default: condition = "";
+        }
+        return "SELECT " + FIELDS + " FROM previews WHERE (media_path IS NOT NULL OR media_mime IS NOT NULL)"
+                + condition + " ORDER BY media_path IS NULL,message_time DESC,id DESC";
     }
 
     static String setupTextSql() {
@@ -258,12 +275,29 @@ final class MessageStore extends SQLiteOpenHelper {
         return !queryPreviews(setupPhotosSql(true), new String[]{Long.toString(started), key}, 1).isEmpty();
     }
 
-    long[] storageInfo() {
-        long rows;
-        try (Cursor count = getReadableDatabase().rawQuery("SELECT count(*) FROM previews", null)) {
-            rows = count.moveToFirst() ? count.getLong(0) : 0;
+    static final class StorageSummary {
+        final long previews, archiveEntries, attachmentBytes, lastNotification;
+
+        StorageSummary(long previews, long archiveEntries, long attachmentBytes, long lastNotification) {
+            this.previews = previews;
+            this.archiveEntries = archiveEntries;
+            this.attachmentBytes = attachmentBytes;
+            this.lastNotification = lastNotification;
         }
-        return new long[]{rows, fileBytes(mediaDir) + fileBytes(archiveDir)};
+    }
+
+    static String storageSummarySql() {
+        return "SELECT count(CASE WHEN source<>'archive' THEN 1 END),"
+                + " count(CASE WHEN source='archive' THEN 1 END),"
+                + " coalesce(max(CASE WHEN source='notification' THEN captured_at END),0) FROM previews";
+    }
+
+    StorageSummary storageInfo() {
+        try (Cursor count = getReadableDatabase().rawQuery(storageSummarySql(), null)) {
+            count.moveToFirst();
+            return new StorageSummary(count.getLong(0), count.getLong(1),
+                    fileBytes(mediaDir) + fileBytes(archiveDir), count.getLong(2));
+        }
     }
 
     private static long fileBytes(File directory) {
@@ -389,18 +423,24 @@ final class MessageStore extends SQLiteOpenHelper {
 
     // A positive file limit collects only rows whose attachment still exists.
     private List<Preview> queryPreviews(String sql, String[] args, int fileLimit) {
+        return queryPreviews(sql, args, fileLimit > 0 ? Availability.SAVED : Availability.ANY, fileLimit);
+    }
+
+    private List<Preview> queryPreviews(String sql, String[] args, Availability availability, int limit) {
         List<Preview> result = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(sql, args)) {
-            while ((fileLimit == 0 || result.size() < fileLimit) && cursor.moveToNext()) {
+            while ((limit == 0 || result.size() < limit) && cursor.moveToNext()) {
                 String path = cursor.getString(7);
                 String mime = cursor.getString(8);
                 MediaFiles.State mediaState = MediaFiles.state(path, mime);
+                boolean saved = mediaState == MediaFiles.State.SAVED;
+                if ((availability == Availability.SAVED && !saved)
+                        || (availability == Availability.UNAVAILABLE && saved)) continue;
                 if (path != null && mediaState != MediaFiles.State.SAVED) {
                     CaptureService.diagnostic("database attachment file unavailable");
                     path = null;
                     if (mime == null) mime = "application/octet-stream";
                 }
-                if (fileLimit > 0 && path == null) continue;
                 result.add(new Preview(cursor.getString(0), cursor.getString(1),
                         cursor.getString(2), cursor.getString(3), cursor.getString(4),
                         cursor.getLong(5), cursor.getLong(6), path, mime, cursor.getString(9), mediaState));

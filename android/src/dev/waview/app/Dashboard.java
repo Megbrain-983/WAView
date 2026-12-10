@@ -43,6 +43,7 @@ final class Dashboard {
     private final int[] offsets = new int[4];
     private final int[] limits = {PAGE, PAGE, PAGE, PAGE};
     private final AttachmentCards attachmentCards;
+    private final MediaFilters mediaFilters;
     private final SetupCheck setupCheck;
     private final Runnable searchRefresh = this::refresh;
 
@@ -56,9 +57,9 @@ final class Dashboard {
     private ListView list;
     private ScrollView settingsScroll;
     private TextView captureTitle, captureDetail, emptyTitle, emptyDetail, storage, archiveState;
-    private Button enableAccess, emptyAccess, more;
+    private Button enableAccess, emptyAction, more;
     private View captureDot, captureCard;
-    private TextView homeHeading, searchSummary;
+    private TextView homeHeading, searchSummary, homeStats;
     private TextView mediaSummary;
     private LinearLayout empty;
     private Conversations conversations;
@@ -68,7 +69,9 @@ final class Dashboard {
         this.root = root;
         ui = new CalmUi(activity);
         attachmentCards = new AttachmentCards(activity, ui);
+        mediaFilters = new MediaFilters(activity, ui, state, this::applyMediaFilters);
         setupCheck = new SetupCheck(activity, ui, state, () -> {
+            mediaFilters.reset();
             positions[MEDIA] = offsets[MEDIA] = 0;
             navigate(MEDIA);
         });
@@ -105,6 +108,7 @@ final class Dashboard {
         ui.pad(searchArea, 16, 10, 16, 4);
         searchArea.addView(searchField(), new LinearLayout.LayoutParams(-1, -2));
         root.addView(searchArea);
+        root.addView(mediaFilters.view);
         content = new FrameLayout(activity);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(ui.divider());
@@ -129,6 +133,7 @@ final class Dashboard {
         state.putInt("screen", page);
         state.putInt("setup_origin", setupOrigin);
         setupCheck.save(state);
+        mediaFilters.save(state);
         state.putString("search", query);
         state.putString("history_source", historySource);
         state.putString("history_app", historyApp);
@@ -239,8 +244,10 @@ final class Dashboard {
         settingsScroll = null;
         captureTitle = captureDetail = null;
         captureDot = captureCard = null;
-        enableAccess = emptyAccess = null;
+        enableAccess = emptyAction = null;
+        homeStats = null;
         searchArea.setVisibility(page == HOME ? View.VISIBLE : View.GONE);
+        mediaFilters.view.setVisibility(page == MEDIA ? View.VISIBLE : View.GONE);
         back.setVisibility(page == HISTORY || page == SETUP ? View.VISIBLE : View.GONE);
         back.setContentDescription(page == SETUP ? "Back" : "Back to conversations");
         title.setText(page == SETUP ? "Check setup" : page == HISTORY ? historyTitle
@@ -338,9 +345,8 @@ final class Dashboard {
         emptyDetail = ui.text("", 14, MUTED);
         empty.addView(emptyTitle);
         empty.addView(emptyDetail);
-        emptyAccess = ui.button("Enable access", SAGE);
-        emptyAccess.setOnClickListener(v -> activity.notificationAccess());
-        empty.addView(emptyAccess, new LinearLayout.LayoutParams(-2, -2));
+        emptyAction = ui.button("", SAGE);
+        empty.addView(emptyAction, new LinearLayout.LayoutParams(-2, -2));
         header.addView(empty);
         view.addHeaderView(header, null, false);
         more = ui.button(page == HISTORY ? "Load older previews" : "Load more", SAGE);
@@ -360,7 +366,21 @@ final class Dashboard {
         } else {
             view.setAdapter(attachmentCards.adapter(page == MEDIA));
         }
+        showLoading();
         return view;
+    }
+
+    private void applyMediaFilters() {
+        if (page != MEDIA) return;
+        positions[MEDIA] = offsets[MEDIA] = 0;
+        limits[MEDIA] = PAGE;
+        restoring = true;
+        attachmentCards.replace(Collections.emptyList());
+        more.setVisibility(View.GONE);
+        mediaSummary.setVisibility(View.GONE);
+        showLoading();
+        list.setSelectionFromTop(0, 0);
+        refresh();
     }
 
     private LinearLayout buildCaptureCard() {
@@ -377,6 +397,9 @@ final class Dashboard {
         card.addView(label);
         captureDetail = ui.text("", 13, INK);
         card.addView(captureDetail);
+        homeStats = ui.text("Reading saved activity…", 13, INK);
+        ui.pad(homeStats, 0, 5, 0, 0);
+        card.addView(homeStats);
         enableAccess = ui.button("Enable access", WHITE);
         enableAccess.setOnClickListener(view -> activity.notificationAccess());
         Button checkSetup = ui.button("Check setup", WHITE);
@@ -431,7 +454,7 @@ final class Dashboard {
                 clearSearch.setVisibility(query.isEmpty() ? View.INVISIBLE : View.VISIBLE);
                 updateHomeHeader();
                 searchSummary.setVisibility(View.GONE);
-                empty.setVisibility(View.GONE);
+                showLoading();
                 more.setVisibility(View.GONE);
                 conversations.replace(Collections.emptyList());
                 positions[HOME] = offsets[HOME] = 0;
@@ -550,32 +573,57 @@ final class Dashboard {
         int limit = limits[screen];
         String term = query, historyTerm = historyQuery;
         String source = historySource, app = historyApp, key = historyKey, fallback = historyFallback;
+        MessageStore.AttachmentType type = mediaFilters.type();
+        MessageStore.Availability availability = mediaFilters.availability();
         if (screen == SETTINGS) archiveState.setText(activity.archiveSummary());
         CaptureService.STORAGE.execute(() -> {
             try {
                 MessageStore store = MessageStore.get(activity);
                 switch (screen) {
                     case SETTINGS:
-                        long[] stats = store.storageInfo();
-                        deliver(request, () -> storage.setText(stats[0] + " saved previews\n"
-                                + Formatter.formatShortFileSize(activity, stats[1]) + " in attachment files"));
+                        MessageStore.StorageSummary stats = store.storageInfo();
+                        deliver(request, () -> storage.setText(storageSummary(stats)
+                                + "\n" + countLabel(stats.archiveEntries, "archive entry", "archive entries")));
                         break;
                     case HOME:
                         List<MessageStore.Conversation> chats = store.conversations(term, limit + 1);
-                        deliver(request, () -> showChats(chats, term, limit));
+                        MessageStore.StorageSummary home = term.trim().isEmpty() ? store.storageInfo() : null;
+                        deliver(request, () -> {
+                            if (home != null) homeStats.setText(storageSummary(home) + "\n"
+                                    + (home.lastNotification == 0 ? "No WhatsApp previews captured yet"
+                                    : "Last WhatsApp preview saved " + date(home.lastNotification)));
+                            showChats(chats, term, limit);
+                        });
                         break;
                     default:
-                        List<MessageStore.Preview> previews = screen == MEDIA ? store.attachments(limit + 1)
+                        List<MessageStore.Preview> previews = screen == MEDIA
+                                ? store.attachments(type, availability, limit + 1)
                                 : store.conversationHistory(source, app, key, fallback, historyTerm, limit + 1);
                         deliver(request, () -> showPreviews(previews, limit, screen));
                 }
             } catch (RuntimeException failure) {
                 deliver(request, () -> {
                     if (screen == SETTINGS) storage.setText("Storage information unavailable");
-                    else empty("Unable to read saved previews", "Use Refresh to try again.", false);
+                    else {
+                        if (screen == HOME && term.trim().isEmpty()) homeStats.setText("Saved activity unavailable");
+                        empty(screen == MEDIA ? "Unable to read attachments" : "Unable to read saved previews",
+                                "", "Retry", () -> {
+                                    showLoading();
+                                    refresh();
+                                });
+                    }
                 });
             }
         });
+    }
+
+    private static String countLabel(long count, String singular, String plural) {
+        return count + " " + (count == 1 ? singular : plural);
+    }
+
+    private String storageSummary(MessageStore.StorageSummary stats) {
+        return countLabel(stats.previews, "saved preview", "saved previews") + " · "
+                + Formatter.formatShortFileSize(activity, stats.attachmentBytes) + " in attachment files";
     }
 
     private void deliver(int request, Runnable action) {
@@ -597,10 +645,13 @@ final class Dashboard {
         more.setVisibility(rows.size() > limit ? View.VISIBLE : View.GONE);
         conversations.replace(rows.subList(0, Math.min(rows.size(), limit)));
         if (rows.isEmpty()) {
+            boolean offerAccess = !searching && !granted;
             empty(searching ? "No matching previews" : "No saved conversations",
                     searching ? "Try a different chat, sender or message." : ready
                             ? "New WhatsApp notification previews will appear here."
-                            : "Saved previews will appear here after capture begins.", !searching && !granted);
+                            : "Saved previews will appear here after capture begins.",
+                    offerAccess ? "Enable access" : null,
+                    offerAccess ? activity::notificationAccess : null);
         } else {
             empty.setVisibility(View.GONE);
         }
@@ -614,12 +665,18 @@ final class Dashboard {
         attachmentCards.replace(visible);
         if (screen == MEDIA) {
             boolean available = visible.stream().anyMatch(row -> row.mediaPath != null);
-            mediaSummary.setVisibility(!available && !visible.isEmpty() ? View.VISIBLE : View.GONE);
+            mediaSummary.setVisibility(!available && !visible.isEmpty()
+                    && mediaFilters.availability() == MessageStore.Availability.ANY ? View.VISIBLE : View.GONE);
         }
         if (rows.isEmpty()) {
-            empty(screen == MEDIA ? "No media saved" : "No saved messages",
-                    screen == MEDIA ? "Captured, archived and imported attachments will appear here."
-                            : "Saved notifications for this conversation will appear here.", false);
+            if (screen == MEDIA && mediaFilters.isFiltered()) {
+                empty("No matching attachments", "Try a different media type or availability.",
+                        "Reset filters", mediaFilters::reset);
+            } else {
+                empty(screen == MEDIA ? "No media saved" : "No saved messages",
+                        screen == MEDIA ? "Captured, archived and imported attachments will appear here."
+                                : "Saved notifications for this conversation will appear here.", null, null);
+            }
         } else {
             empty.setVisibility(View.GONE);
         }
@@ -634,11 +691,18 @@ final class Dashboard {
         restoring = false;
     }
 
-    private void empty(String name, String detail, boolean offerAccess) {
+    private void showLoading() {
+        empty(page == MEDIA ? "Loading attachments…" : "Loading saved previews…", "", null, null);
+    }
+
+    private void empty(String name, String detail, String buttonLabel, Runnable action) {
         empty.setVisibility(View.VISIBLE);
         emptyTitle.setText(name);
         emptyDetail.setText(detail);
-        emptyAccess.setVisibility(offerAccess ? View.VISIBLE : View.GONE);
+        emptyDetail.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
+        emptyAction.setVisibility(action == null ? View.GONE : View.VISIBLE);
+        emptyAction.setText(buttonLabel);
+        emptyAction.setOnClickListener(action == null ? null : view -> action.run());
     }
 
     static String sourceLabel(String app) {

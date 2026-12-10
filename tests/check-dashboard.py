@@ -4,7 +4,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-home, search, history, search_history, media, test_text, test_photos, confirm_photo = (
+home, search, history, search_history, media, photos, videos, other, storage, test_text, test_photos, confirm_photo = (
     line for line in Path(sys.argv[1]).read_text().splitlines()
     if line.startswith(("WITH ", "SELECT "))
 )
@@ -56,9 +56,15 @@ assert [row[4] for row in db.execute(search_history, (*identity, "NEEDLE", "NEED
 assert [row[4] for row in db.execute(history, ("import", "import", digest, "", 25))] == [
     "Imported newest", "Imported older"
 ]
-files = db.execute(media, (25,)).fetchall()
+files = db.execute(media).fetchall()
 assert [(row[4], row[7] is not None) for row in files] == [("photo.jpg", True), ("Newest", False)]
-print("Dashboard queries passed: identity, latest snippets, search, histories and attachment states")
+assert db.execute(storage).fetchone() == (9, 1, 5)
+preview("clip-key", "archive", "Archive", "movie", 11, source="archive", mime="video/mp4")
+preview("document-key", "archive", "Archive", "document", 12, source="archive", path="/fake/pdf")
+assert [row[4] for row in db.execute(photos)] == ["photo.jpg", "Newest"]
+assert [row[4] for row in db.execute(videos)] == ["movie"]
+assert [row[4] for row in db.execute(other)] == ["document"]
+print("Dashboard queries passed: conversation identity, search, history, media types, and storage totals")
 
 phrase = "WAView test 186CC23A"
 preview("old-test", "com.whatsapp", "Team", phrase, 19)
