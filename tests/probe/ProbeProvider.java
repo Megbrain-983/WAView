@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch;
 
 public final class ProbeProvider extends ContentProvider {
     static final byte[] SAMPLE = {1, 2, 3, 4};
+    private static final byte[] BENCHMARK_SAMPLE = new byte[256 * 1024];
     static volatile boolean expired;
     static volatile CountDownLatch reads;
 
@@ -33,7 +34,7 @@ public final class ProbeProvider extends ContentProvider {
         File file = null;
         try {
             file = File.createTempFile("fixture-", ".bin", getContext().getCacheDir());
-            if (!"empty".equals(fixture)) Files.write(file.toPath(), SAMPLE);
+            if (!"empty".equals(fixture)) Files.write(file.toPath(), "benchmark".equals(fixture) ? BENCHMARK_SAMPLE : SAMPLE);
             ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
             CountDownLatch currentReads = reads;
             if (currentReads != null) currentReads.countDown();

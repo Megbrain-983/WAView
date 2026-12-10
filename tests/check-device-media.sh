@@ -4,7 +4,14 @@ cd "$(dirname "$0")/.."
 source ./sdk-env.sh
 sdk_ready
 adb_cmd=(adb)
-if [[ -n "${1:-}" ]]; then adb_cmd+=(-s "$1"); fi
+if [[ -n "${1:-}" && "$1" != --benchmark ]]; then
+    adb_cmd+=(-s "$1")
+    shift
+fi
+if (( $# > 1 )) || [[ -n "${1:-}" && "$1" != --benchmark ]]; then
+    printf 'Usage: bash tests/check-device-media.sh [serial] [--benchmark]\n' >&2
+    exit 2
+fi
 mkdir -p build
 work="$(mktemp -d "$PWD/build/.probe.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
@@ -27,6 +34,10 @@ fi
 "$tools_dir/apksigner" sign --ks "$probe_key" --ks-key-alias probe --ks-pass pass:android \
     --out "$work/probe.apk" "$work/aligned.apk"
 "${adb_cmd[@]}" install -r "$work/probe.apk"
+if [[ "${1:-}" == --benchmark ]]; then
+    python3 tests/benchmark-device.py "${adb_cmd[@]}"
+    exit
+fi
 result="$("${adb_cmd[@]}" shell am instrument -w -r dev.waview.probe/dev.waview.app.MediaProbe)"
 printf '%s\n' "$result"
 [[ "$result" == *"Media probe passed:"* && "$result" == *"INSTRUMENTATION_CODE: -1"* ]]

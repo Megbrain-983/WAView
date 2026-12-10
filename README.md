@@ -166,7 +166,9 @@ attachment files without a phone, and verify the viewer's file and image limits.
 Run `bash tests/check-dashboard.sh` to exercise the conversation, search, history,
 attachment and setup test queries against synthetic SQLite fixtures.
 Add `--benchmark` to compare query latency on 10,000 and 100,000 synthetic rows.
-The [query benchmarks](docs/BENCHMARKS.md) record the Stage 3A baseline and results.
+Use `bash tests/check-device-media.sh --benchmark` for the synthetic phone
+benchmark. The [benchmark results](docs/BENCHMARKS.md) describe the workloads,
+measurements and limits.
 
 Open **Check setup** from Home or Settings to see notification access, the
 listener connection, folder access and the archive's latest check. Start a

@@ -25,10 +25,12 @@ public final class MediaProbe extends Instrumentation {
     private static final String BURST = "Synthetic burst";
     private static final String CANCELLED = "Synthetic cancelled";
     private boolean restart;
+    private String benchmark;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         restart = "true".equals(arguments.getString("restart"));
+        benchmark = arguments.getString("benchmark");
         start();
     }
 
@@ -36,6 +38,11 @@ public final class MediaProbe extends Instrumentation {
         Bundle result = new Bundle();
         try {
             require("dev.waview.probe".equals(getTargetContext().getPackageName()), "Isolated probe required");
+            if (benchmark != null) {
+                result.putString("stream", PerformanceProbe.run(this, Integer.parseInt(benchmark)));
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (restart) {
                 PrivacyProbe.verifyRestart(getTargetContext());
                 LockProbe.verifyRestart(getTargetContext());
