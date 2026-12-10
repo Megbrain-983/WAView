@@ -1,12 +1,12 @@
 package dev.waview.app;
 
-import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.ImageDecoder;
 import android.graphics.Insets;
 import android.media.MediaPlayer;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -29,7 +29,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-public final class MediaViewerActivity extends Activity {
+public final class MediaViewerActivity extends ProtectedActivity {
     static final int OTHER = 0, PHOTO = 1, VIDEO = 2;
     private static final int SAVE = 1;
     private static final int IMAGE_LIMIT = 2048;
@@ -51,6 +51,7 @@ public final class MediaViewerActivity extends Activity {
     private boolean prepared, dragging, resumed;
 
     static void open(MainActivity activity, MessageStore.Preview preview) {
+        if (!activity.hasContentAccess()) return;
         activity.startActivity(new Intent(activity, MediaViewerActivity.class)
                 .putExtra("attachment_path", preview.mediaPath)
                 .putExtra("attachment_mime", preview.mediaMime)
@@ -67,13 +68,12 @@ public final class MediaViewerActivity extends Activity {
     protected void onCreate(Bundle state) {
         AppAppearance.selected(this).apply(this);
         super.onCreate(state);
-        String attachmentPath = getIntent().getStringExtra("attachment_path");
         mime = getIntent().getStringExtra("attachment_mime");
         timestamp = getIntent().getLongExtra("attachment_time", 0);
         position = state == null ? 0 : state.getInt("position");
         ui = new CalmUi(this);
         buildView();
-        load = LOADER.submit(() -> loadMedia(attachmentPath));
+
     }
 
     private void buildView() {
@@ -121,7 +121,7 @@ public final class MediaViewerActivity extends Activity {
         save.setOnClickListener(view -> chooseDestination());
         actions.addView(save, new LinearLayout.LayoutParams(-1, -2));
         root.addView(actions);
-        setContentView(root);
+        setProtectedContent(root);
         root.post(() -> ui.palette.applySystemBars(root));
     }
 
@@ -332,7 +332,7 @@ public final class MediaViewerActivity extends Activity {
     }
 
     private void chooseDestination() {
-        if (path == null) return;
+        if (!hasContentAccess() || path == null) return;
         try {
             startActivityForResult(MediaExport.destination(mime, timestamp), SAVE);
         } catch (ActivityNotFoundException failure) {
@@ -346,7 +346,19 @@ public final class MediaViewerActivity extends Activity {
         if (request == SAVE && result == RESULT_OK && data != null && data.getData() != null) {
             // The picker may return before the background loader runs after activity recreation.
             String source = path == null ? getIntent().getStringExtra("attachment_path") : path;
-            if (source != null) MediaExport.save(this, source, data.getData());
+            if (source != null) {
+                Uri destination = data.getData();
+                afterPicker(true, () -> MediaExport.save(this, source, destination));
+            }
+        }
+    }
+
+    @Override
+    void onContentAccessChanged(boolean allowed) {
+        if (allowed && load == null) {
+            load = LOADER.submit(() -> loadMedia(getIntent().getStringExtra("attachment_path")));
+        } else if (!allowed) {
+            pauseVideo();
         }
     }
 

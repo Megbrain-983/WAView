@@ -314,7 +314,7 @@ final class SetupCheck {
 
     private void confirm(MessageStore.Preview file) {
         long started = photoStarted;
-        new AlertDialog.Builder(activity)
+        activity.showPrivateDialog(new AlertDialog.Builder(activity)
                 .setTitle("Confirm test photo")
                 .setMessage("Is " + file.body + " the photo you received for this test?")
                 .setNegativeButton("Cancel", null)
@@ -322,7 +322,7 @@ final class SetupCheck {
                     if (photoStarted != started) return;
                     confirmedPhoto = file.notificationKey;
                     activity.refreshSetupStatus();
-                }).show();
+                }).create());
     }
 
     private static final class ArchiveStatus {

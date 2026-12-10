@@ -38,6 +38,7 @@ public final class MediaProbe extends Instrumentation {
             require("dev.waview.probe".equals(getTargetContext().getPackageName()), "Isolated probe required");
             if (restart) {
                 PrivacyProbe.verifyRestart(getTargetContext());
+                LockProbe.verifyRestart(getTargetContext());
                 checkRestart();
                 MediaRecoveryProbe.verifyRestart(getTargetContext());
                 DatabaseProbe.run(getTargetContext());
@@ -45,9 +46,12 @@ public final class MediaProbe extends Instrumentation {
                 BackupProbe.run(getTargetContext());
                 PrivacyProbe.run(this);
                 GalleryProbe.run(this);
+                boolean promptVerified = LockProbe.run(this);
                 result.putString("stream", "Media probe restart passed. Recovery preserved referenced files, "
                         + "removed orphans and retried a blocked clear. Database upgrades, paging, "
-                        + "storage retention, encrypted backup, privacy controls, gallery filters, themes and recreation passed.\n");
+                        + "storage retention, encrypted backup, privacy controls, gallery filters, themes, recreation, and app lock passed. "
+                        + (promptVerified ? "Android authentication sheet opened and canceled."
+                        : "Android authentication unavailable on this device.") + "\n");
                 finish(Activity.RESULT_OK, result);
                 return;
             }
@@ -67,6 +71,7 @@ public final class MediaProbe extends Instrumentation {
             MediaRecoveryProbe.prepare(getTargetContext());
             Files.write(new File(stagingDir(), "interrupted.part").toPath(), new byte[]{1});
             PrivacyProbe.setPaused(getTargetContext(), true);
+            LockProbe.writeFixtureSetting(getTargetContext(), true);
             result.putString("stream", "Media probe passed: readable bytes, omitted URI, provider denial, "
                     + "missing file, empty stream, bounded burst, replay, cancellation, ZIP rollback and repair, "
                     + "archive row repair, and background-status filtering.\n");

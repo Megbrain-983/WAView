@@ -53,7 +53,8 @@ final class BackupSettings {
                 CaptureService.STORAGE.execute(() -> discardDocument(document));
             }
         });
-        dialog.show();
+        activity.showPrivateDialog(dialog);
+        if (!dialog.isShowing()) return;
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(button -> {
             if (password.length() < (restore ? 1 : 12)) {
                 password.setError(restore ? "Enter the backup passphrase" : "Use at least 12 characters");
@@ -116,7 +117,7 @@ final class BackupSettings {
         String message = result;
         activity.runOnUiThread(() -> {
             if (activity.isFinishing() || activity.isDestroyed()) return;
-            Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
+            if (activity.hasContentAccess()) Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
             activity.refreshSetupStatus();
         });
     }

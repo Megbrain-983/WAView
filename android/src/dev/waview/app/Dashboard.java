@@ -57,7 +57,7 @@ final class Dashboard {
     private ScrollView settingsScroll;
     private TextView captureTitle, captureDetail, emptyTitle, emptyDetail, storage, archiveState;
     private Button enableAccess, emptyAction, more;
-    private Button retention, pauseAction, revokeAccess;
+    private Button retention, pauseAction, revokeAccess, appLock;
     private View captureDot, captureCard, accessDivider, revokeDivider;
     private TextView homeHeading, searchSummary, homeStats;
     private TextView mediaSummary;
@@ -532,6 +532,9 @@ final class Dashboard {
         privacy.addView(revokeDivider);
         revokeAccess = action(privacy, "Revoke notification access", activity::revokeNotificationAccess);
         privacy.addView(ui.divider());
+        appLock = action(privacy, "", activity::toggleAppLock);
+        updateLockLabel();
+        privacy.addView(ui.divider());
         action(privacy, "Privacy information", activity::showPrivacyInformation);
 
         section(content, "Import and export", null);
@@ -602,6 +605,13 @@ final class Dashboard {
         if (pauseAction != null) pauseAction.setText(paused ? "Resume capture" : "Pause capture");
         if (revokeAccess != null) revokeAccess.setVisibility(granted ? View.VISIBLE : View.GONE);
         if (revokeDivider != null) revokeDivider.setVisibility(granted ? View.VISIBLE : View.GONE);
+    }
+
+    void updateLockLabel() {
+        if (appLock != null) {
+            appLock.setText(ProtectedActivity.lockEnabled(activity)
+                    ? "Turn off app lock" : "Turn on app lock");
+        }
     }
 
     void refresh() {
