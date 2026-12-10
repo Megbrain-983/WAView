@@ -1,0 +1,406 @@
+package dev.waview.app;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+final class MessageStore extends SQLiteOpenHelper {
+    static final String NAME = "previews.db";
+    private static final String MESSAGE = "notification_key=? AND sender=? AND message_time=? AND body=?";
+    private static final String FIELDS = "notification_key,package_name,chat,sender,body,message_time,"
+            + "captured_at,media_path,media_mime,source";
+    private static final String MATCH = "(instr(lower(chat), lower(?)) > 0"
+            + " OR instr(lower(sender), lower(?)) > 0 OR instr(lower(body), lower(?)) > 0)";
+    // ZIP rows share an archive digest but use per-message suffixes. Old imports share a whole key.
+    private static final String CONVERSATIONS = "WITH conversations AS (SELECT *, CASE"
+            + " WHEN source='import' AND substr(notification_key,72,1)=':'"
+            + " THEN substr(notification_key,1,71) ELSE notification_key END AS conversation_key,"
+            + " CASE WHEN source='notification' AND substr(notification_key,1,length(package_name)+1)"
+            + " <> package_name||':' THEN chat ELSE '' END AS fallback_chat"
+            + " FROM previews WHERE source<>'archive') ";
+    private static MessageStore instance;
+    private final File mediaDir;
+    final File archiveDir;
+
+    static synchronized MessageStore get(Context context) {
+        if (instance == null) {
+            instance = new MessageStore(context.getApplicationContext());
+        }
+        return instance;
+    }
+
+    private MessageStore(Context context) {
+        super(context, NAME, null, 3);
+        mediaDir = new File(context.getFilesDir(), "media");
+        archiveDir = new File(context.getFilesDir(), "archive");
+    }
+
+    @Override
+    public void onCreate(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE previews ("
+                + "id INTEGER PRIMARY KEY, notification_key TEXT NOT NULL,"
+                + "package_name TEXT NOT NULL, chat TEXT NOT NULL,"
+                + "sender TEXT NOT NULL, body TEXT NOT NULL,"
+                + "message_time INTEGER NOT NULL, captured_at INTEGER NOT NULL,"
+                + "media_path TEXT, media_mime TEXT, source TEXT NOT NULL DEFAULT 'notification',"
+                + "UNIQUE(notification_key, sender, message_time, body))");
+        db.execSQL("CREATE INDEX previews_time ON previews(message_time DESC, id DESC)");
+        createArchiveBaseline(db);
+    }
+
+    @Override
+    public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE previews ADD COLUMN media_path TEXT");
+            db.execSQL("ALTER TABLE previews ADD COLUMN media_mime TEXT");
+            db.execSQL("ALTER TABLE previews ADD COLUMN source TEXT NOT NULL DEFAULT 'notification'");
+        }
+        if (oldVersion < 3) createArchiveBaseline(db);
+    }
+
+    private static void createArchiveBaseline(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE archive_baseline (media_key TEXT PRIMARY KEY NOT NULL)");
+    }
+
+    void replaceArchiveBaseline(Set<String> keys) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.delete("archive_baseline", null, null);
+            for (String key : keys) {
+                db.execSQL("INSERT INTO archive_baseline(media_key) VALUES (?)", new Object[]{key});
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    Set<String> archiveBaselineKeys() {
+        return keys("SELECT media_key FROM archive_baseline");
+    }
+
+    Set<String> archivedKeys() {
+        return keys("SELECT notification_key FROM previews WHERE source='archive'");
+    }
+
+    private Set<String> keys(String sql) {
+        Set<String> keys = new HashSet<>();
+        try (Cursor rows = getReadableDatabase().rawQuery(sql, null)) {
+            while (rows.moveToNext()) keys.add(rows.getString(0));
+        }
+        return keys;
+    }
+
+    void saveArchive(Preview preview) {
+        getWritableDatabase().insertOrThrow("previews", null, values(preview));
+    }
+
+    static final class Preview {
+        final String notificationKey;
+        final String packageName;
+        final String chat;
+        final String sender;
+        final String body;
+        final long messageTime;
+        final long capturedAt;
+        final String mediaPath;
+        final String mediaMime;
+        final String source;
+
+        Preview(String notificationKey, String packageName, String chat, String sender,
+                String body, long messageTime, long capturedAt) {
+            this(notificationKey, packageName, chat, sender, body, messageTime, capturedAt,
+                    null, null, "notification");
+        }
+
+        Preview(String notificationKey, String packageName, String chat, String sender,
+                String body, long messageTime, long capturedAt, String mediaPath,
+                String mediaMime, String source) {
+            this.notificationKey = notificationKey;
+            this.packageName = packageName;
+            this.chat = chat;
+            this.sender = sender;
+            this.body = body;
+            this.messageTime = messageTime;
+            this.capturedAt = capturedAt;
+            this.mediaPath = mediaPath;
+            this.mediaMime = mediaMime;
+            this.source = source;
+        }
+
+        Preview withMedia(String path, String mime) {
+            return new Preview(notificationKey, packageName, chat, sender, body,
+                    messageTime, capturedAt, path, mime, source);
+        }
+    }
+
+    static final class Conversation {
+        final String source, app, key, fallbackChat, title, sender, snippet;
+        final long timestamp;
+
+        Conversation(Cursor row) {
+            source = row.getString(0);
+            app = row.getString(1);
+            key = row.getString(2);
+            fallbackChat = row.getString(3);
+            title = row.getString(4);
+            sender = row.getString(5);
+            snippet = row.getString(6);
+            timestamp = row.getLong(7);
+        }
+    }
+
+    List<Conversation> conversations(String search, int limit) {
+        String query = search.trim();
+        String count = Integer.toString(limit);
+        String[] args = query.isEmpty() ? new String[]{count} : new String[]{query, query, query, count};
+        List<Conversation> result = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().rawQuery(conversationListSql(!query.isEmpty()), args)) {
+            while (cursor.moveToNext()) result.add(new Conversation(cursor));
+        }
+        return result;
+    }
+
+    static String conversationListSql(boolean searching) {
+        String group = "PARTITION BY source,package_name,conversation_key,fallback_chat";
+        return CONVERSATIONS + ", ranked AS (SELECT *, row_number() OVER (" + group
+                + " ORDER BY message_time DESC,id DESC) AS position,"
+                + (searching ? "max(CASE WHEN " + MATCH + " THEN 1 ELSE 0 END) OVER (" + group + ")" : "1")
+                + " AS matched FROM conversations)"
+                + " SELECT source,package_name,conversation_key,fallback_chat,chat,sender,body,message_time"
+                + " FROM ranked WHERE position=1 AND matched=1 ORDER BY message_time DESC,id DESC LIMIT ?";
+    }
+
+    List<Preview> conversationHistory(String source, String app, String key, String fallbackChat,
+                                      String search, int limit) {
+        String query = search.trim();
+        String count = Integer.toString(limit);
+        return queryPreviews(historySql(!query.isEmpty()), query.isEmpty()
+                ? new String[]{source, app, key, fallbackChat, count}
+                : new String[]{source, app, key, fallbackChat, query, query, query, count});
+    }
+
+    static String historySql(boolean searching) {
+        return CONVERSATIONS + "SELECT " + FIELDS + " FROM conversations"
+                + " WHERE source=? AND package_name=? AND conversation_key=? AND fallback_chat=?"
+                + (searching ? " AND " + MATCH : "") + " ORDER BY message_time DESC,id DESC LIMIT ?";
+    }
+
+    List<Preview> attachments(int limit) {
+        return queryPreviews(attachmentsSql(), new String[]{Integer.toString(limit)});
+    }
+
+    static String attachmentsSql() {
+        return "SELECT " + FIELDS + " FROM previews WHERE media_path IS NOT NULL OR media_mime IS NOT NULL"
+                + " ORDER BY media_path IS NULL,message_time DESC,id DESC LIMIT ?";
+    }
+
+    static String setupTextSql() {
+        return "SELECT 1 FROM previews WHERE source='notification'"
+                + " AND package_name IN ('com.whatsapp','com.whatsapp.w4b')"
+                + " AND captured_at>=? AND instr(lower(body),lower(?))>0 LIMIT 1";
+    }
+
+    boolean setupTextCaptured(long started, String phrase) {
+        try (Cursor result = getReadableDatabase().rawQuery(setupTextSql(),
+                new String[]{Long.toString(started), phrase})) {
+            return result.moveToFirst();
+        }
+    }
+
+    static String setupPhotosSql(boolean confirmed) {
+        return "SELECT " + FIELDS + " FROM previews WHERE source='archive'"
+                + " AND captured_at>=? AND media_path IS NOT NULL AND media_mime LIKE 'image/%'"
+                + (confirmed ? " AND notification_key=?" : "")
+                + " ORDER BY captured_at DESC,id DESC";
+    }
+
+    List<Preview> setupPhotoCandidates(long started) {
+        return queryPreviews(setupPhotosSql(false), new String[]{Long.toString(started)}, 12);
+    }
+
+    boolean setupPhotoAvailable(long started, String key) {
+        return !queryPreviews(setupPhotosSql(true), new String[]{Long.toString(started), key}, 1).isEmpty();
+    }
+
+    long[] storageInfo() {
+        long rows;
+        try (Cursor count = getReadableDatabase().rawQuery("SELECT count(*) FROM previews", null)) {
+            rows = count.moveToFirst() ? count.getLong(0) : 0;
+        }
+        return new long[]{rows, fileBytes(mediaDir) + fileBytes(archiveDir)};
+    }
+
+    private static long fileBytes(File directory) {
+        File[] files = directory.listFiles();
+        long bytes = 0;
+        if (files != null) for (File file : files) if (file.isFile()) bytes += file.length();
+        return bytes;
+    }
+
+    private static ContentValues values(Preview message) {
+        ContentValues values = new ContentValues();
+        values.put("notification_key", message.notificationKey);
+        values.put("package_name", message.packageName);
+        values.put("chat", message.chat);
+        values.put("sender", message.sender);
+        values.put("body", message.body);
+        values.put("message_time", message.messageTime);
+        values.put("captured_at", message.capturedAt);
+        values.put("media_path", message.mediaPath);
+        values.put("media_mime", message.mediaMime);
+        values.put("source", message.source);
+        return values;
+    }
+
+    private static String[] identity(Preview message) {
+        return new String[]{message.notificationKey, message.sender,
+                Long.toString(message.messageTime), message.body};
+    }
+
+    boolean hasSavedMedia(Preview message) {
+        return hasSavedMedia(getReadableDatabase(), message);
+    }
+
+    private boolean hasSavedMedia(SQLiteDatabase db, Preview message) {
+        try (Cursor cursor = db.query("previews", new String[]{"media_path"},
+                MESSAGE, identity(message), null, null, null, "1")) {
+            return cursor.moveToFirst() && mediaExists(cursor.getString(0));
+        }
+    }
+
+    static boolean mediaExists(String path) {
+        if (path == null) return false;
+        File file = new File(path);
+        return file.isFile() && file.length() > 0;
+    }
+
+    boolean hasImport(String firstMessageKey) {
+        return exists("notification_key=? AND source='import'", new String[]{firstMessageKey});
+    }
+
+    private boolean exists(String selection, String[] args) {
+        try (Cursor cursor = getReadableDatabase().query("previews", new String[]{"id"},
+                selection, args, null, null, null, "1")) {
+            return cursor.moveToFirst();
+        }
+    }
+
+    boolean save(List<Preview> messages) {
+        boolean changed = false;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            for (Preview message : messages) {
+                boolean inserted = db.insertWithOnConflict("previews", null, values(message),
+                        SQLiteDatabase.CONFLICT_IGNORE) != -1;
+                changed |= inserted;
+                if (inserted) CaptureService.diagnostic("database inserted media=" + (message.mediaPath != null));
+                if (!inserted && message.mediaPath != null) {
+                    if (hasSavedMedia(db, message)) {
+                        new File(message.mediaPath).delete();
+                    } else {
+                        ContentValues media = new ContentValues();
+                        media.put("media_path", message.mediaPath);
+                        media.put("media_mime", message.mediaMime);
+                        if (db.update("previews", media, MESSAGE, identity(message)) > 0) {
+                            changed = true;
+                            CaptureService.diagnostic("database attached media to existing row");
+                        } else {
+                            new File(message.mediaPath).delete();
+                        }
+                    }
+                } else if (!inserted && message.mediaMime != null) {
+                    ContentValues media = new ContentValues();
+                    media.put("media_mime", message.mediaMime);
+                    changed |= db.update("previews", media,
+                            MESSAGE + " AND media_path IS NULL AND media_mime IS NULL",
+                            identity(message)) > 0;
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return changed;
+    }
+
+    List<Preview> find(String search, int limit) {
+        String query = search.trim();
+        return queryPreviews("SELECT " + FIELDS + " FROM previews"
+                        + (query.isEmpty() ? "" : " WHERE " + MATCH) + " ORDER BY message_time DESC,id DESC"
+                        + (limit > 0 ? " LIMIT " + limit : ""),
+                query.isEmpty() ? null : new String[]{query, query, query});
+    }
+
+    private List<Preview> queryPreviews(String sql, String[] args) {
+        return queryPreviews(sql, args, 0);
+    }
+
+    // A positive file limit collects only rows whose attachment still exists.
+    private List<Preview> queryPreviews(String sql, String[] args, int fileLimit) {
+        List<Preview> result = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().rawQuery(sql, args)) {
+            while ((fileLimit == 0 || result.size() < fileLimit) && cursor.moveToNext()) {
+                String path = cursor.getString(7);
+                String mime = cursor.getString(8);
+                if (path != null && !mediaExists(path)) {
+                    CaptureService.diagnostic("database attachment file unavailable");
+                    path = null;
+                    if (mime == null) mime = "application/octet-stream";
+                }
+                if (fileLimit > 0 && path == null) continue;
+                result.add(new Preview(cursor.getString(0), cursor.getString(1),
+                        cursor.getString(2), cursor.getString(3), cursor.getString(4),
+                        cursor.getLong(5), cursor.getLong(6), path, mime, cursor.getString(9)));
+            }
+        }
+        return result;
+    }
+
+    void clear() {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.delete("previews", null, null);
+            db.delete("archive_baseline", null, null);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        if (!(clearFiles(mediaDir) & clearFiles(archiveDir))) {
+            throw new IllegalStateException("Some saved media could not be removed");
+        }
+    }
+
+    private static boolean clearFiles(File directory) {
+        if (!directory.exists()) return true;
+        File[] files = directory.listFiles();
+        if (files == null) return false;
+        boolean cleared = true;
+        for (File file : files) cleared &= file.delete();
+        return cleared;
+    }
+
+    void saveImported(List<Preview> messages) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            for (Preview message : messages) {
+                db.insertOrThrow("previews", null, values(message));
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+}

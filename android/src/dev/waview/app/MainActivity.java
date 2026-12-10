@@ -1,0 +1,353 @@
+package dev.waview.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.NotificationManager;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.DocumentsContract;
+import android.provider.Settings;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.text.DateFormat;
+import java.util.Date;
+
+public final class MainActivity extends Activity {
+    private static final int EXPORT = 1;
+    private static final int IMPORT = 2;
+    private static final int SAVE_MEDIA = 3;
+    private static final int ARCHIVE_FOLDER = 4;
+    private Dashboard dashboard;
+    private boolean resumed;
+    private String pendingMediaPath;
+
+    private final BroadcastReceiver changed = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            dashboard.refresh();
+        }
+    };
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            pendingMediaPath = savedInstanceState.getString("pending_media_path");
+        }
+        getWindow().setDecorFitsSystemWindows(false);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarContrastEnforced(false);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        LinearLayout root = new CalmUi(this).column();
+        root.setFocusableInTouchMode(true);
+        root.setBackgroundColor(CalmUi.BG);
+        dashboard = new Dashboard(this, root, savedInstanceState);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            Insets ime = insets.getInsets(WindowInsets.Type.ime());
+            view.setPadding(safe.left, safe.top, safe.right, Math.max(safe.bottom, ime.bottom));
+            dashboard.setImeVisible(insets.isVisible(WindowInsets.Type.ime()));
+            return insets;
+        });
+        setContentView(root);
+        root.requestFocus();
+        // The content view must exist before asking for its insets controller.
+        root.post(() -> {
+            WindowInsetsController bars = root.getWindowInsetsController();
+            int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (bars != null) bars.setSystemBarsAppearance(lightBars, lightBars);
+            root.requestApplyInsets();
+        });
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
+                        if (!dashboard.goBack()) finish();
+                    });
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        dashboard.save(state);
+        state.putString("pending_media_path", pendingMediaPath);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        IntentFilter filter = new IntentFilter(CaptureService.CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(changed, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(changed, filter);
+        }
+        dashboard.start();
+        checkArchive();
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        dashboard.stop();
+        unregisterReceiver(changed);
+        super.onPause();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (!dashboard.goBack()) super.onBackPressed();
+    }
+
+    void notificationAccess() {
+        startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+    }
+
+    void updateCaptureStatus() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        boolean granted = manager.isNotificationListenerAccessGranted(
+                new ComponentName(this, CaptureService.class));
+        dashboard.setCapture(granted, CaptureService.connected);
+    }
+
+    void refreshDashboard() {
+        dashboard.refresh();
+        checkArchive();
+    }
+
+    void refreshSetupStatus() {
+        dashboard.refresh();
+    }
+
+    private void checkArchive() {
+        if (!MediaArchive.configured(this)) return;
+        CaptureService.STORAGE.execute(() -> {
+            MediaArchive.ensureJob(this);
+            MediaArchive.request(this, 0, null);
+        });
+    }
+
+    String archiveSummary() {
+        SharedPreferences settings = MediaArchive.settings(this);
+        if (!MediaArchive.configured(this)) return "Archive off";
+        if (settings.getBoolean("access_lost", false)) return "Archive paused · folder access lost";
+        return settings.getBoolean("ready", false) ? "Archive active" : "Preparing media archive";
+    }
+
+    void confirmClear() {
+        new AlertDialog.Builder(this)
+                .setTitle("Clear all saved previews?")
+                .setMessage("This permanently removes WAView history and archived copies, "
+                        + "and turns off the media archive.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear", (dialog, which) -> {
+                    CaptureService.STORAGE.execute(() -> {
+                        try {
+                            MediaArchive.disable(this);
+                            MessageStore.get(this).clear();
+                            runOnUiThread(() -> {
+                                dashboard.cleared();
+                            });
+                        } catch (RuntimeException failure) {
+                            runOnUiThread(() -> {
+                                dashboard.cleared();
+                                toast("Could not clear all saved data");
+                            });
+                        }
+                    });
+                }).show();
+    }
+
+    void showArchiveSettings() {
+        SharedPreferences settings = MediaArchive.settings(this);
+        boolean configured = MediaArchive.configured(this);
+        String message = "Choose the WhatsApp Media folder. WAView copies new photos and videos "
+                + "downloaded there. Older files are skipped.";
+        if (configured) {
+            message = settings.getBoolean("access_lost", false) ? "Archive paused"
+                    : settings.getBoolean("ready", false) ? "Archive active" : "Preparing media archive";
+            long lastCheck = settings.getLong("last_check", 0);
+            if (lastCheck > 0) {
+                message += "\nLast successful check: " + DateFormat.getDateTimeInstance().format(new Date(lastCheck));
+            }
+        }
+        String issue = settings.getString("issue", "");
+        if (!issue.isEmpty()) message += "\n\n" + issue;
+        if (configured && settings.getBoolean("job_failed", false)) {
+            message += "\n\nBackground checks could not be scheduled.";
+        }
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                .setTitle("Media archive")
+                .setMessage(message)
+                .setPositiveButton("Choose folder", (ignored, which) -> chooseArchiveFolder());
+        if (configured) {
+            dialog.setNegativeButton("Turn off", (ignored, which) ->
+                    CaptureService.STORAGE.execute(() -> {
+                        MediaArchive.disable(this);
+                        runOnUiThread(() -> toast("Media archive turned off"));
+                    }));
+            dialog.setNeutralButton("Check now", (ignored, which) ->
+                    MediaArchive.request(this, 0, () -> runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed() && resumed) showArchiveSettings();
+                    })));
+        } else {
+            dialog.setNegativeButton("Close", null);
+        }
+        dialog.show();
+    }
+
+    void chooseArchiveFolder() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        try {
+            startActivityForResult(picker, ARCHIVE_FOLDER);
+        } catch (android.content.ActivityNotFoundException failure) {
+            toast("No folder picker is available");
+        }
+    }
+
+    void chooseExport() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/x-ndjson");
+        intent.putExtra(Intent.EXTRA_TITLE, "waview-previews.jsonl");
+        startActivityForResult(intent, EXPORT);
+    }
+
+    void chooseImport() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES,
+                new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+        startActivityForResult(intent, IMPORT);
+    }
+
+    void chooseMediaDestination(MessageStore.Preview preview) {
+        if (pendingMediaPath != null) return;
+        pendingMediaPath = preview.mediaPath;
+        try {
+            startActivityForResult(MediaExport.destination(preview.mediaMime, preview.messageTime), SAVE_MEDIA);
+        } catch (android.content.ActivityNotFoundException failure) {
+            pendingMediaPath = null;
+            toast("No file picker is available");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == SAVE_MEDIA) {
+            String path = pendingMediaPath;
+            pendingMediaPath = null;
+            if (result == RESULT_OK && data != null && data.getData() != null) {
+                if (path == null) {
+                    toast("Select the attachment again");
+                } else {
+                    MediaExport.save(this, path, data.getData());
+                }
+            }
+            return;
+        }
+        if (result != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        if (request == ARCHIVE_FOLDER) {
+            if (!DocumentsContract.isTreeUri(uri)) {
+                toast("Choose the WhatsApp Media folder");
+                return;
+            }
+            CaptureService.STORAGE.execute(() -> {
+                try {
+                    MediaArchive.enable(this, uri);
+                    runOnUiThread(() -> toast("Checking the media folder"));
+                } catch (SecurityException failure) {
+                    runOnUiThread(() -> toast("Android did not grant access to that folder"));
+                }
+            });
+            return;
+        }
+        if (request == IMPORT) {
+            CaptureService.STORAGE.execute(() -> {
+                try {
+                    ChatImport.Result imported = ChatImport.read(this, uri);
+                    runOnUiThread(() -> {
+                        String message = imported.messages == 0 ? "This ZIP was already imported"
+                                : "Imported " + imported.messages + " messages";
+                        if (imported.missingMedia > 0) {
+                            message += " · " + imported.missingMedia + " attachments missing";
+                        }
+                        toast(message);
+                        dashboard.refresh();
+                    });
+                } catch (Exception failure) {
+                    runOnUiThread(() -> toast("Import failed: " + failure.getMessage()));
+                }
+            });
+            return;
+        }
+        if (request != EXPORT) return;
+        CaptureService.STORAGE.execute(() -> {
+            try (OutputStream stream = getContentResolver().openOutputStream(uri, "wt")) {
+                if (stream == null) {
+                    throw new IllegalStateException("No export stream");
+                }
+                try (BufferedWriter writer = new BufferedWriter(
+                        new OutputStreamWriter(stream, StandardCharsets.UTF_8))) {
+                    for (MessageStore.Preview row : MessageStore.get(this).find("", 0)) {
+                        JSONObject object = new JSONObject();
+                        object.put("app", row.packageName);
+                        object.put("chat", row.chat);
+                        object.put("sender", row.sender);
+                        object.put("text", row.body);
+                        object.put("message_time_ms", row.messageTime);
+                        object.put("captured_at_ms", row.capturedAt);
+                        object.put("source", row.source);
+                        if (row.mediaPath != null || row.mediaMime != null) {
+                            object.put("media_mime", row.mediaMime == null
+                                    ? "application/octet-stream" : row.mediaMime);
+                            object.put("media_available",
+                                    row.mediaPath != null && new File(row.mediaPath).isFile());
+                        }
+                        writer.write(object.toString());
+                        writer.newLine();
+                    }
+                }
+                runOnUiThread(() -> toast("Export saved"));
+            } catch (Exception failure) {
+                runOnUiThread(() -> toast("Export failed"));
+            }
+        });
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+}

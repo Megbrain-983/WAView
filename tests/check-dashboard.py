@@ -1,0 +1,80 @@
+"""Exercise the APK's query strings against synthetic previews, without a phone."""
+import re
+import sqlite3
+import sys
+from pathlib import Path
+
+home, search, history, search_history, media, test_text, test_photos, confirm_photo = (
+    line for line in Path(sys.argv[1]).read_text().splitlines()
+    if line.startswith(("WITH ", "SELECT "))
+)
+store = Path("android/src/dev/waview/app/MessageStore.java").read_text()
+schema = store.split('db.execSQL("CREATE TABLE previews (', 1)[1].split(");", 1)[0]
+ddl = "CREATE TABLE previews (" + "".join(re.findall(r'"([^"\n]*)"', '"' + schema))
+db = sqlite3.connect(":memory:")
+db.execute(ddl)
+
+
+def preview(key, app, chat, body, timestamp, sender="Ada", source="notification",
+            path=None, mime=None, captured=None):
+    db.execute("""
+        INSERT INTO previews (notification_key, package_name, chat, sender, body, message_time,
+                              captured_at, source, media_path, media_mime)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (key, app, chat, sender, body, timestamp, timestamp if captured is None else captured,
+          source, path, mime))
+
+
+preview("com.whatsapp:room", "com.whatsapp", "Old name", "Old needle", 1)
+preview("com.whatsapp:room", "com.whatsapp", "Team", "Newest", 2, sender="Ben",
+        mime="image/jpeg")
+preview("com.whatsapp.w4b:room", "com.whatsapp.w4b", "Team", "Business", 3)
+preview("reused-tag", "com.whatsapp", "Fallback one", "First fallback", 4)
+preview("reused-tag", "com.whatsapp", "Fallback two", "Second fallback", 5)
+digest = "import:" + "a" * 64
+preview(digest + ":0", "import", "Team", "Imported older", 6, source="import")
+preview(digest + ":1", "import", "Team", "Imported newest", 7, source="import")
+preview("archive:key", "archive", "WhatsApp media archive", "photo.jpg", 8,
+        source="archive", path="/fake/photo", mime="image/jpeg")
+preview("import:old", "import", "Old import", "Legacy first", 9, source="import")
+preview("import:old", "import", "Old import", "Legacy second", 10, source="import")
+
+rows = db.execute(home, (25,)).fetchall()
+assert len(rows) == 6
+assert {row[1] for row in rows if row[4] == "Team"} == {"com.whatsapp", "com.whatsapp.w4b", "import"}
+assert {row[4] for row in rows if row[2] == "reused-tag"} == {"Fallback one", "Fallback two"}
+assert all(row[0] != "archive" for row in rows)
+matched = db.execute(search, ("NEEDLE", "NEEDLE", "NEEDLE", 25)).fetchall()
+assert len(matched) == 1 and matched[0][6] == "Newest"
+assert len(db.execute(search, ("Ben", "Ben", "Ben", 25)).fetchall()) == 1
+assert db.execute(search, ("absent", "absent", "absent", 25)).fetchall() == []
+identity = matched[0][:4]
+assert [row[4] for row in db.execute(history, (*identity, 25))] == ["Newest", "Old needle"]
+assert [row[4] for row in db.execute(search_history, (*identity, "NEEDLE", "NEEDLE", "NEEDLE", 25))] == [
+    "Old needle"
+]
+assert [row[4] for row in db.execute(history, ("import", "import", digest, "", 25))] == [
+    "Imported newest", "Imported older"
+]
+files = db.execute(media, (25,)).fetchall()
+assert [(row[4], row[7] is not None) for row in files] == [("photo.jpg", True), ("Newest", False)]
+print("Dashboard queries passed: identity, latest snippets, search, histories and attachment states")
+
+phrase = "WAView test 186CC23A"
+preview("old-test", "com.whatsapp", "Team", phrase, 19)
+preview("zip-test", "import", phrase, phrase, 21, source="import", path="/fake/import", mime="image/jpeg")
+preview("different-app", "example.app", "Team", phrase, 21)
+preview("sender-only", "com.whatsapp", phrase, "Hello", 21, sender=phrase)
+assert db.execute(test_text, ("20", phrase)).fetchone() is None
+preview("test-text", "com.whatsapp.w4b", "Team", "Reply: " + phrase.lower(), 22)
+assert db.execute(test_text, ("20", phrase)).fetchone() == (1,)
+preview("test-thumbnail", "com.whatsapp", "Team", "[Photo]", 21, path="/fake/thumbnail", mime="image/jpeg")
+preview("test-missing", "archive", "Archive", "missing.jpg", 21, source="archive", mime="image/jpeg")
+preview("test-video", "archive", "Archive", "movie.mp4", 21, source="archive", path="/fake/video", mime="video/mp4")
+assert db.execute(test_photos, ("20",)).fetchall() == []
+preview("test-photo", "archive", "Archive", "new.jpg", 18, source="archive",
+        path="/fake/photo", mime="image/jpeg", captured=23)
+assert [row[0] for row in db.execute(test_photos, ("20",))] == ["test-photo"]
+assert db.execute(confirm_photo, ("20", "test-thumbnail")).fetchone() is None
+assert db.execute(confirm_photo, ("20", "test-photo")).fetchone()[0] == "test-photo"
+print("Setup checks passed: permission states, fresh notification text, and archive-only photo matching")

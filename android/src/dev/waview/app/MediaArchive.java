@@ -1,0 +1,418 @@
+package dev.waview.app;
+
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.content.ComponentName;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+final class MediaArchive {
+    static final int FILE_LIMIT = 100 * 1024 * 1024;
+    static final long QUOTA = 1024L * 1024 * 1024;
+    static final int JOB_ID = 340;
+    static final String SOURCE = "archive";
+    private static final int READ = Intent.FLAG_GRANT_READ_URI_PERMISSION;
+    private static final String[] COLUMNS = {
+        Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
+        Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS
+    };
+    private static final ScheduledThreadPoolExecutor WORKER = new ScheduledThreadPoolExecutor(1);
+    private static final List<Runnable> completions = new ArrayList<>();
+    private static ScheduledFuture<?> pending;
+    private static long requestId;
+
+    static {
+        WORKER.setRemoveOnCancelPolicy(true);
+    }
+
+    private MediaArchive() {}
+
+    static SharedPreferences settings(Context context) {
+        return context.getSharedPreferences("media_archive", Context.MODE_PRIVATE);
+    }
+
+    static boolean configured(Context context) {
+        return settings(context).contains("tree");
+    }
+
+    // Configuration and final file/database writes share the history executor with Clear.
+    static void enable(Context context, Uri tree) {
+        context.getContentResolver().takePersistableUriPermission(tree, READ);
+        SharedPreferences preferences = settings(context);
+        String old = preferences.getString("tree", null);
+        boolean sameFolder = tree.toString().equals(old);
+        SharedPreferences.Editor change = preferences.edit();
+        if (!sameFolder) change.clear();
+        change.putString("tree", tree.toString()).remove("issue").remove("access_lost")
+                .putString("session", UUID.randomUUID().toString()).commit();
+        if (old != null && !old.equals(tree.toString())) release(context, Uri.parse(old));
+        ensureJob(context);
+        request(context, 0, null);
+        signal(context);
+    }
+
+    static void disable(Context context) {
+        SharedPreferences preferences = settings(context);
+        String old = preferences.getString("tree", null);
+        preferences.edit().clear().commit();
+        context.getSystemService(JobScheduler.class).cancel(JOB_ID);
+        if (old != null) release(context, Uri.parse(old));
+        MessageStore.get(context).replaceArchiveBaseline(java.util.Collections.emptySet());
+        signal(context);
+    }
+
+    private static void release(Context context, Uri uri) {
+        try {
+            context.getContentResolver().releasePersistableUriPermission(uri, READ);
+        } catch (SecurityException ignored) {
+            // The user may already have revoked it.
+        }
+    }
+
+    static void ensureJob(Context context) {
+        if (!configured(context)) return;
+        JobScheduler jobs = context.getSystemService(JobScheduler.class);
+        if (jobs.getPendingJob(JOB_ID) != null) return;
+        JobInfo job = new JobInfo.Builder(JOB_ID, new ComponentName(context, ArchiveJob.class))
+                .setPeriodic(JobInfo.getMinPeriodMillis())
+                .setPersisted(true)
+                .build();
+        boolean scheduled;
+        try {
+            scheduled = jobs.schedule(job) == JobScheduler.RESULT_SUCCESS;
+        } catch (RuntimeException failure) {
+            scheduled = false;
+        }
+        settings(context).edit().putBoolean("job_failed", !scheduled).apply();
+    }
+
+    static synchronized void request(Context context, long delayMillis, Runnable completion) {
+        Context app = context.getApplicationContext();
+        if (completion != null) completions.add(completion);
+        if (pending != null && pending.getDelay(TimeUnit.MILLISECONDS) <= delayMillis) return;
+        if (pending != null) pending.cancel(false);
+        long id = ++requestId;
+        pending = WORKER.schedule(() -> runPending(app, id), delayMillis, TimeUnit.MILLISECONDS);
+    }
+
+    private static void runPending(Context context, long id) {
+        List<Runnable> callbacks;
+        synchronized (MediaArchive.class) {
+            if (id != requestId) return;
+            pending = null;
+            callbacks = new ArrayList<>(completions);
+            completions.clear();
+        }
+        try {
+            scan(context);
+        } finally {
+            for (Runnable callback : callbacks) callback.run();
+        }
+    }
+
+    private static void scan(Context context) {
+        SharedPreferences preferences = settings(context);
+        String treeString = preferences.getString("tree", null);
+        if (treeString == null) return;
+        String session = preferences.getString("session", "");
+        Uri tree = Uri.parse(treeString);
+        boolean baseline = !preferences.getBoolean("ready", false);
+        try {
+            ContentResolver resolver = context.getContentResolver();
+            if (!hasReadGrant(resolver, tree)) throw new SecurityException();
+            List<Entry> entries = listMedia(resolver, tree);
+            if (baseline) {
+                Set<String> keys = new HashSet<>();
+                for (Entry entry : entries) keys.add(key(treeString, entry.id));
+                CaptureService.STORAGE.submit(() -> {
+                    if (!current(context, session)) return;
+                    MessageStore.get(context).replaceArchiveBaseline(keys);
+                    preferences.edit().putBoolean("ready", true).remove("issue").remove("access_lost")
+                            .putLong("last_check", System.currentTimeMillis()).commit();
+                    signal(context);
+                }).get();
+                return;
+            }
+            archiveNewFiles(context, tree, session, entries);
+        } catch (WrongFolder failure) {
+            CaptureService.STORAGE.execute(() -> {
+                if (!current(context, session)) return;
+                disable(context);
+                preferences.edit().putString("issue", "Choose WhatsApp’s Media folder containing its Images or Video folder.").apply();
+                signal(context);
+            });
+        } catch (SecurityException failure) {
+            status(context, session, "Folder access lost. Choose the folder again.", false, true);
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+        } catch (IOException | ExecutionException | RuntimeException failure) {
+            status(context, session, "Could not check the media folder. WAView will retry.", false, false);
+        }
+    }
+
+    static boolean hasReadGrant(ContentResolver resolver, Uri tree) {
+        return resolver.getPersistedUriPermissions().stream()
+                .anyMatch(permission -> permission.isReadPermission() && tree.equals(permission.getUri()));
+    }
+
+    private static List<Entry> listMedia(ContentResolver resolver, Uri tree) throws IOException {
+        String root = DocumentsContract.getTreeDocumentId(tree);
+        Uri rootUri = DocumentsContract.buildDocumentUriUsingTree(tree, root);
+        Entry folder = stat(resolver, rootUri);
+        if (!folder.directory() || !"media".equalsIgnoreCase(folder.name)) throw new WrongFolder();
+        List<Entry> files = new ArrayList<>();
+        Set<String> visited = new HashSet<>();
+        boolean found = false;
+        for (Entry entry : children(resolver, tree, root)) {
+            if (entry.directory() && mediaFolder(entry.name)) {
+                found = true;
+                listMedia(resolver, tree, entry.id, visited, files, 0);
+            }
+        }
+        if (!found) throw new WrongFolder();
+        files.sort(Comparator.comparingLong((Entry entry) -> entry.modified).reversed());
+        return files;
+    }
+
+    static boolean mediaFolder(String name) {
+        String folder = name.toLowerCase(Locale.ROOT);
+        return folder.equals("whatsapp images") || folder.equals("whatsapp video")
+                || folder.equals("whatsapp business images") || folder.equals("whatsapp business video");
+    }
+
+    private static void listMedia(ContentResolver resolver, Uri tree, String folder, Set<String> visited,
+                                  List<Entry> files, int depth) throws IOException {
+        if (depth > 12 || !visited.add(folder)) return;
+        for (Entry entry : children(resolver, tree, folder)) {
+            if (entry.name.startsWith(".") || (entry.flags & Document.FLAG_VIRTUAL_DOCUMENT) != 0) continue;
+            if (entry.directory()) {
+                if (!"sent".equalsIgnoreCase(entry.name)) {
+                    listMedia(resolver, tree, entry.id, visited, files, depth + 1);
+                }
+            } else if (isSupportedMedia(entry.mime)) {
+                files.add(entry);
+            }
+        }
+    }
+
+    static boolean isSupportedMedia(String mime) {
+        return mime != null && (mime.startsWith("image/") || mime.startsWith("video/"));
+    }
+
+    private static List<Entry> children(ContentResolver resolver, Uri tree, String folder) throws IOException {
+        Uri uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder);
+        List<Entry> results = new ArrayList<>();
+        try (Cursor rows = resolver.query(uri, COLUMNS, null, null, null)) {
+            if (rows == null) throw new IOException("Folder unavailable");
+            while (rows.moveToNext()) {
+                Entry entry = new Entry(rows);
+                if (entry.id != null && entry.name != null) results.add(entry);
+            }
+        }
+        return results;
+    }
+
+    private static Entry stat(ContentResolver resolver, Uri uri) throws IOException {
+        try (Cursor rows = resolver.query(uri, COLUMNS, null, null, null)) {
+            if (rows == null || !rows.moveToFirst()) throw new IOException("File unavailable");
+            return new Entry(rows);
+        }
+    }
+
+    private static void archiveNewFiles(Context context, Uri tree, String session, List<Entry> files)
+            throws IOException, InterruptedException, ExecutionException {
+        MessageStore store = MessageStore.get(context);
+        Set<String> archived = store.archivedKeys();
+        Set<String> known = store.archiveBaselineKeys();
+        known.addAll(archived);
+        long remaining = QUOTA - bytesUsed(store.archiveDir, archived);
+        int tooLarge = 0;
+        int failed = 0;
+        boolean quotaReached = false;
+        File staging = new File(context.getCacheDir(), "media-archive");
+        if (!staging.isDirectory() && !staging.mkdirs()) throw new IOException("Staging folder unavailable");
+        File[] leftovers = staging.listFiles();
+        if (leftovers != null) {
+            for (File file : leftovers) file.delete();
+        }
+
+        for (Entry file : files) {
+            if (Thread.currentThread().isInterrupted() || !current(context, session)) return;
+            String key = key(tree.toString(), file.id);
+            if (known.contains(key)) continue;
+            if (file.size > FILE_LIMIT) {
+                tooLarge++;
+                continue;
+            }
+            if (remaining <= 0 || file.size > remaining) {
+                quotaReached = true;
+                continue;
+            }
+            File staged = File.createTempFile("archive-", ".part", staging);
+            try {
+                Uri source = DocumentsContract.buildDocumentUriUsingTree(tree, file.id);
+                ContentResolver resolver = context.getContentResolver();
+                long bytes;
+                try (InputStream input = resolver.openInputStream(source);
+                     OutputStream output = new FileOutputStream(staged)) {
+                    if (input == null) throw new IOException("File unavailable");
+                    bytes = copyComplete(input, output, file.size, (int) Math.min(FILE_LIMIT, remaining));
+                }
+                Entry after = stat(resolver, source);
+                if (after.size != file.size || after.modified != file.modified) {
+                    throw new IOException("File is still changing");
+                }
+                if (!CaptureService.STORAGE.submit(
+                        () -> commit(context, session, key, file, staged)).get()) return;
+                remaining -= bytes;
+                known.add(key);
+            } catch (ChatImport.SizeLimitExceeded failure) {
+                if (remaining < FILE_LIMIT) quotaReached = true;
+                else tooLarge++;
+            } catch (SecurityException failure) {
+                if (!hasReadGrant(context.getContentResolver(), tree)) throw failure;
+                failed++;
+            } catch (IOException failure) {
+                failed++;
+            } finally {
+                staged.delete();
+            }
+        }
+        String issue = quotaReached ? "Archive storage limit reached. " : "";
+        if (tooLarge > 0) issue += tooLarge + " files exceeded the 100 MiB limit. ";
+        if (failed > 0) issue += failed + " files could not be copied and will be retried.";
+        status(context, session, issue.trim(), true, false);
+    }
+
+    static int copyComplete(InputStream input, OutputStream output, long expected, int limit)
+            throws IOException {
+        int bytes = ChatImport.copy(input, output, limit);
+        if (bytes == 0 || (expected >= 0 && bytes != expected)) {
+            throw new IOException("Incomplete attachment");
+        }
+        return bytes;
+    }
+
+    private static boolean commit(Context context, String session, String key, Entry entry, File staged)
+            throws IOException {
+        if (!current(context, session)) return false;
+        MessageStore store = MessageStore.get(context);
+        File dir = store.archiveDir;
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Archive folder unavailable");
+        File target = new File(dir, key.substring("archive:".length()) + ".bin");
+        if (!staged.renameTo(target)) throw new IOException("Could not move archived file");
+        long now = System.currentTimeMillis();
+        try {
+            store.saveArchive(new MessageStore.Preview(key, SOURCE, "WhatsApp media archive",
+                    "", entry.name, entry.modified > 0 ? entry.modified : now, now,
+                    target.getAbsolutePath(), entry.mime, SOURCE));
+        } catch (RuntimeException failure) {
+            target.delete();
+            throw failure;
+        }
+        return true;
+    }
+
+    private static long bytesUsed(File directory, Set<String> archived) throws IOException {
+        if (!directory.exists()) return 0;
+        File[] files = directory.listFiles();
+        if (files == null) throw new IOException("Archive folder unavailable");
+        long total = 0;
+        for (File file : files) {
+            String name = file.getName();
+            if (name.endsWith(".bin")) {
+                String key = "archive:" + name.substring(0, name.length() - 4);
+                if (!archived.contains(key) && file.delete()) continue;
+            }
+            total += file.length();
+        }
+        return total;
+    }
+
+    static String key(String tree, String id) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest((tree + "\u0000" + id).getBytes(StandardCharsets.UTF_8));
+            StringBuilder result = new StringBuilder("archive:");
+            for (byte number : digest) {
+                result.append(Character.forDigit((number & 0xff) >>> 4, 16));
+                result.append(Character.forDigit(number & 0xf, 16));
+            }
+            return result.toString();
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    private static boolean current(Context context, String session) {
+        return session.equals(settings(context).getString("session", null));
+    }
+
+    private static void status(Context context, String session, String issue, boolean checked, boolean accessLost) {
+        try {
+            CaptureService.STORAGE.submit(() -> {
+                if (!current(context, session)) return;
+                SharedPreferences.Editor edit = settings(context).edit().putString("issue", issue)
+                        .putBoolean("access_lost", accessLost);
+                if (checked) edit.putLong("last_check", System.currentTimeMillis());
+                edit.apply();
+                signal(context);
+            }).get();
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException failure) {
+            CaptureService.diagnostic("could not update archive check status");
+        }
+    }
+
+    private static void signal(Context context) {
+        context.sendBroadcast(new Intent(CaptureService.CHANGED).setPackage(context.getPackageName()));
+    }
+
+    private static final class WrongFolder extends IOException {}
+
+    private static final class Entry {
+        final String id, name, mime;
+        final long size, modified;
+        final int flags;
+
+        Entry(Cursor row) {
+            id = row.getString(0);
+            name = row.getString(1);
+            mime = row.getString(2);
+            size = row.isNull(3) ? -1 : row.getLong(3);
+            modified = row.getLong(4);
+            flags = row.getInt(5);
+        }
+
+        boolean directory() {
+            return Document.MIME_TYPE_DIR.equals(mime);
+        }
+    }
+}

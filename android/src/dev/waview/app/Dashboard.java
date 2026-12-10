@@ -1,0 +1,683 @@
+package dev.waview.app;
+
+import android.os.Bundle;
+import android.content.Context;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.text.format.Formatter;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.BaseAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.PopupMenu;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.text.DateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+import static dev.waview.app.CalmUi.*;
+
+final class Dashboard {
+    private static final int HOME = 0, MEDIA = 1, SETTINGS = 2, HISTORY = 3, SETUP = 4;
+    private static final int PAGE = 100;
+    private final MainActivity activity;
+    private final CalmUi ui;
+    private final LinearLayout root, nav;
+    private final View back, overflow;
+    private final TextView title;
+    private final int[] positions = new int[4];
+    private final int[] offsets = new int[4];
+    private final int[] limits = {PAGE, PAGE, PAGE, PAGE};
+    private final AttachmentCards attachmentCards;
+    private final SetupCheck setupCheck;
+    private final Runnable searchRefresh = this::refresh;
+
+    private String query = "";
+    private String historySource, historyApp, historyKey, historyFallback, historyTitle;
+    private String historyQuery = "";
+    private int page = HOME;
+    private int setupOrigin = HOME;
+    private int generation;
+    private boolean active, granted, ready, restoring;
+    private ListView list;
+    private ScrollView settingsScroll;
+    private TextView captureTitle, captureDetail, emptyTitle, emptyDetail, storage, archiveState;
+    private Button enableAccess, emptyAccess, more;
+    private View clearSearch, captureDot;
+    private TextView filterDescription;
+    private TextView mediaSummary;
+    private EditText search;
+    private LinearLayout empty;
+    private Conversations conversations;
+
+    Dashboard(MainActivity activity, LinearLayout root, Bundle state) {
+        this.activity = activity;
+        this.root = root;
+        ui = new CalmUi(activity);
+        attachmentCards = new AttachmentCards(activity, ui);
+        setupCheck = new SetupCheck(activity, ui, state, () -> {
+            positions[MEDIA] = offsets[MEDIA] = 0;
+            navigate(MEDIA);
+        });
+        if (state != null) {
+            page = state.getInt("screen", HOME);
+            setupOrigin = state.getInt("setup_origin", HOME);
+            query = state.getString("search", "");
+            historySource = state.getString("history_source");
+            historyApp = state.getString("history_app");
+            historyKey = state.getString("history_key");
+            historyFallback = state.getString("history_fallback");
+            historyTitle = state.getString("history_title");
+            historyQuery = state.getString("history_query", "");
+            if (page == HISTORY && historyKey == null) page = HOME;
+            restoreArray(state, "positions", positions);
+            restoreArray(state, "offsets", offsets);
+            restoreArray(state, "limits", limits);
+        }
+        LinearLayout bar = ui.row();
+        ui.pad(bar, 16, 2, 12, 2);
+        back = ui.iconButton("Back to conversations", "Back");
+        back.setOnClickListener(view -> goBack());
+        bar.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
+        title = ui.heading("WAView", 21);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        overflow = ui.iconButton("More actions", "More");
+        overflow.setOnClickListener(this::menu);
+        bar.addView(overflow, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
+        root.addView(bar);
+        root.addView(ui.divider());
+        nav = ui.row();
+        nav.setGravity(Gravity.BOTTOM);
+        nav.setBackgroundColor(BG);
+        ui.pad(nav, 12, 5, 12, 5);
+        render();
+    }
+
+    private static void restoreArray(Bundle state, String key, int[] destination) {
+        int[] values = state.getIntArray(key);
+        if (values != null && values.length == destination.length) {
+            System.arraycopy(values, 0, destination, 0, values.length);
+        }
+    }
+
+    void save(Bundle state) {
+        rememberPosition();
+        state.putInt("screen", page);
+        state.putInt("setup_origin", setupOrigin);
+        setupCheck.save(state);
+        state.putString("search", query);
+        state.putString("history_source", historySource);
+        state.putString("history_app", historyApp);
+        state.putString("history_key", historyKey);
+        state.putString("history_fallback", historyFallback);
+        state.putString("history_title", historyTitle);
+        state.putString("history_query", historyQuery);
+        state.putIntArray("positions", positions);
+        state.putIntArray("offsets", offsets);
+        state.putIntArray("limits", limits);
+    }
+
+    void start() {
+        active = true;
+        refresh();
+    }
+
+    void stop() {
+        active = false;
+        generation++;
+        setupCheck.pause();
+        root.removeCallbacks(searchRefresh);
+        rememberPosition();
+    }
+
+    void setImeVisible(boolean visible) {
+        nav.setVisibility(visible ? View.GONE : View.VISIBLE);
+    }
+
+    boolean goBack() {
+        if (page == HOME) return false;
+        navigate(page == SETUP ? setupOrigin : HOME);
+        return true;
+    }
+
+    void cleared() {
+        attachmentCards.clearCache();
+        setupCheck.reset();
+        refresh();
+    }
+
+    private void openSetup() {
+        setupOrigin = page == SETTINGS ? SETTINGS : HOME;
+        navigate(SETUP);
+    }
+
+    private void rememberPosition() {
+        if (!restoring && list != null && list.getChildCount() > 0) {
+            positions[page] = list.getFirstVisiblePosition();
+            offsets[page] = list.getChildAt(0).getTop() - list.getPaddingTop();
+        } else if (settingsScroll != null) {
+            offsets[SETTINGS] = settingsScroll.getScrollY();
+        }
+    }
+
+    private void navigate(int destination) {
+        if (page == destination) return;
+        rememberPosition();
+        root.removeCallbacks(searchRefresh);
+        generation++;
+        View focused = activity.getCurrentFocus();
+        if (focused != null) {
+            activity.getSystemService(InputMethodManager.class)
+                    .hideSoftInputFromWindow(focused.getWindowToken(), 0);
+            focused.clearFocus();
+        }
+        page = destination;
+        render();
+        root.requestFocus();
+        refresh();
+    }
+
+    private void open(MessageStore.Conversation item) {
+        historySource = item.source;
+        historyApp = item.app;
+        historyKey = item.key;
+        historyFallback = item.fallbackChat;
+        historyTitle = item.title;
+        historyQuery = query.trim();
+        positions[HISTORY] = offsets[HISTORY] = 0;
+        limits[HISTORY] = PAGE;
+        navigate(HISTORY);
+    }
+
+    private void menu(View anchor) {
+        PopupMenu popup = new PopupMenu(activity, anchor);
+        popup.getMenu().add("Import ZIP").setOnMenuItemClickListener(item -> {
+            activity.chooseImport();
+            return true;
+        });
+        popup.getMenu().add("Export").setOnMenuItemClickListener(item -> {
+            activity.chooseExport();
+            return true;
+        });
+        popup.getMenu().add("Refresh").setOnMenuItemClickListener(item -> {
+            activity.refreshDashboard();
+            return true;
+        });
+        popup.show();
+    }
+
+    private void render() {
+        setupCheck.hide();
+        while (root.getChildCount() > 2) root.removeViewAt(2);
+        list = null;
+        restoring = true;
+        settingsScroll = null;
+        captureTitle = captureDetail = null;
+        captureDot = null;
+        enableAccess = emptyAccess = null;
+        search = null;
+        back.setVisibility(page == HISTORY || page == SETUP ? View.VISIBLE : View.GONE);
+        back.setContentDescription(page == SETUP ? "Back" : "Back to conversations");
+        title.setText(page == SETUP ? "Check setup" : page == HISTORY ? historyTitle
+                : page == MEDIA ? "Media" : page == SETTINGS ? "Settings" : "WAView");
+        overflow.setVisibility(page == HOME ? View.VISIBLE : View.GONE);
+        if (page == SETUP) {
+            root.addView(setupCheck.build(), new LinearLayout.LayoutParams(-1, 0, 1));
+        } else if (page == SETTINGS) {
+            root.addView(settings(), new LinearLayout.LayoutParams(-1, 0, 1));
+        } else {
+            list = feed();
+            root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        }
+        root.addView(ui.divider());
+        root.addView(nav);
+        renderNav();
+    }
+
+    private void renderNav() {
+        nav.removeAllViews();
+        String[] labels = {"Home", "Media", "Settings"};
+        for (int index = 0; index < labels.length; index++) {
+            final int destination = index;
+            boolean selected = page == index || page == HISTORY && index == HOME
+                    || page == SETUP && index == setupOrigin;
+            Button button = ui.button(labels[index], selected ? SAGE : BG);
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setTextSize(12);
+            button.setSelected(selected);
+            button.setCompoundDrawablesRelativeWithIntrinsicBounds(null,
+                    ui.glyph(labels[index], selected ? ACCENT : MUTED), null, null);
+            button.setCompoundDrawablePadding(ui.dp(2));
+            button.setOnClickListener(view -> navigate(destination));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+            params.setMarginStart(ui.dp(3));
+            params.setMarginEnd(ui.dp(3));
+            nav.addView(button, params);
+        }
+    }
+
+    private ListView feed() {
+        ListView view = new ListView(activity);
+        ui.pad(view, 16, 0, 16, 6);
+        view.setDivider(null);
+        view.setClipToPadding(false);
+        view.setItemsCanFocus(true);
+        LinearLayout header = ui.column();
+        ui.pad(header, 0, 12, 0, 8);
+        if (page == HOME) {
+            header.addView(captureCard());
+            header.addView(searchField());
+            section(header, "Recent conversations", null);
+            filterDescription = ui.text("", 13, MUTED);
+            header.addView(filterDescription);
+        } else if (page == MEDIA) {
+            section(header, "Saved attachments", "Photos, videos and other files from your saved previews.");
+            mediaSummary = ui.text("No files available to save in this list.", 13, MUTED);
+            ui.pad(mediaSummary, 0, 4, 0, 0);
+            mediaSummary.setVisibility(View.GONE);
+            header.addView(mediaSummary);
+        } else {
+            section(header, "Saved history", sourceLabel(historyApp));
+            if (!historyQuery.isEmpty()) {
+                header.addView(ui.text("Showing messages matching your search", 13, MUTED));
+                Button all = ui.button("Show all messages", SAGE);
+                all.setOnClickListener(v -> {
+                    historyQuery = "";
+                    limits[HISTORY] = PAGE;
+                    positions[HISTORY] = offsets[HISTORY] = 0;
+                    render();
+                    refresh();
+                });
+                header.addView(all, new LinearLayout.LayoutParams(-2, -2));
+            }
+        }
+        empty = ui.column();
+        empty.setVisibility(View.GONE);
+        empty.setBackground(ui.shape(WHITE, 18, true));
+        ui.pad(empty, 16, 16, 16, 16);
+        emptyTitle = ui.heading("", 17);
+        emptyDetail = ui.text("", 14, MUTED);
+        empty.addView(emptyTitle);
+        empty.addView(emptyDetail);
+        emptyAccess = ui.button("Enable access", SAGE);
+        emptyAccess.setOnClickListener(v -> activity.notificationAccess());
+        empty.addView(emptyAccess, new LinearLayout.LayoutParams(-2, -2));
+        header.addView(empty);
+        view.addHeaderView(header, null, false);
+        more = ui.button(page == HISTORY ? "Load older previews" : "Load more", SAGE);
+        more.setVisibility(View.GONE);
+        more.setOnClickListener(v -> {
+            limits[page] += PAGE;
+            refresh();
+        });
+        view.addFooterView(more, null, false);
+        if (page == HOME) {
+            conversations = new Conversations();
+            view.setAdapter(conversations);
+            view.setOnItemClickListener((parent, child, position, id) -> {
+                Object item = parent.getItemAtPosition(position);
+                if (item instanceof MessageStore.Conversation) open((MessageStore.Conversation) item);
+            });
+        } else {
+            view.setAdapter(attachmentCards.adapter(page == MEDIA));
+        }
+        return view;
+    }
+
+    private LinearLayout captureCard() {
+        LinearLayout card = ui.column();
+        card.setBackground(ui.shape(SAGE, 16, false));
+        ui.pad(card, 14, 10, 14, 10);
+        LinearLayout label = ui.row();
+        captureDot = new View(activity);
+        LinearLayout.LayoutParams dotLayout = new LinearLayout.LayoutParams(ui.dp(8), ui.dp(8));
+        dotLayout.setMarginEnd(ui.dp(8));
+        label.addView(captureDot, dotLayout);
+        captureTitle = ui.heading("Notification capture", 15);
+        label.addView(captureTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(label);
+        captureDetail = ui.text("", 13, INK);
+        card.addView(captureDetail);
+        enableAccess = ui.button("Enable access", WHITE);
+        enableAccess.setOnClickListener(view -> activity.notificationAccess());
+        Button checkSetup = ui.button("Check setup", WHITE);
+        checkSetup.setOnClickListener(view -> openSetup());
+        LinearLayout actions = ui.row();
+        ui.pad(actions, 0, 4, 0, 0);
+        LinearLayout.LayoutParams access = new LinearLayout.LayoutParams(0, -2, 1);
+        access.setMarginEnd(ui.dp(6));
+        actions.addView(enableAccess, access);
+        actions.addView(checkSetup, new LinearLayout.LayoutParams(-2, -2));
+        card.addView(actions);
+        return card;
+    }
+
+    private LinearLayout searchField() {
+        LinearLayout field = ui.row();
+        LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-1, -2);
+        space.topMargin = ui.dp(12);
+        field.setLayoutParams(space);
+        field.setBackground(ui.shape(WHITE, 20, true));
+        search = new EditText(activity);
+        search.setSingleLine(true);
+        search.setTextSize(15);
+        search.setTextColor(INK);
+        search.setHintTextColor(MUTED);
+        search.setHint("Search saved previews");
+        search.setText(query);
+        search.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        search.setBackground(null);
+        search.setMinHeight(ui.dp(52));
+        search.setCompoundDrawablesRelativeWithIntrinsicBounds(ui.glyph("Search", MUTED), null, null, null);
+        search.setCompoundDrawablePadding(ui.dp(9));
+        ui.pad(search, 14, 6, 0, 6);
+        search.setOnEditorActionListener((view, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            activity.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(view.getWindowToken(), 0);
+            refresh();
+            return true;
+        });
+        field.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
+        clearSearch = ui.iconButton("Clear search", "Clear");
+        clearSearch.setVisibility(query.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+        clearSearch.setOnClickListener(view -> search.setText(""));
+        field.addView(clearSearch, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void afterTextChanged(Editable s) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                query = s.toString();
+                clearSearch.setVisibility(query.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+                limits[HOME] = PAGE;
+                generation++;
+                root.removeCallbacks(searchRefresh);
+                root.postDelayed(searchRefresh, 160);
+            }
+        });
+        return field;
+    }
+
+    private void section(LinearLayout container, String name, String detail) {
+        TextView heading = ui.heading(name, 17);
+        ui.pad(heading, 0, 13, 0, 5);
+        container.addView(heading);
+        if (detail != null && !detail.isEmpty()) container.addView(ui.text(detail, 13, MUTED));
+    }
+
+    private View settings() {
+        settingsScroll = new ScrollView(activity);
+        LinearLayout content = ui.column();
+        ui.pad(content, 16, 5, 16, 14);
+
+        section(content, "Capture", null);
+        LinearLayout capture = settingsCard(content);
+        captureTitle = ui.heading("", 15);
+        captureDetail = ui.text("", 13, MUTED);
+        ui.pad(captureTitle, 12, 9, 12, 0);
+        ui.pad(captureDetail, 12, 0, 12, 8);
+        capture.addView(captureTitle);
+        capture.addView(captureDetail);
+        capture.addView(ui.divider());
+        action(capture, "Notification access", activity::notificationAccess);
+        capture.addView(ui.divider());
+        action(capture, "Check setup", this::openSetup);
+        capture.addView(ui.divider());
+        action(capture, "Media archive", activity::showArchiveSettings);
+        archiveState = ui.text("", 13, MUTED);
+        ui.pad(archiveState, 12, 0, 12, 10);
+        capture.addView(archiveState);
+
+        section(content, "Import and export", null);
+        LinearLayout transfer = settingsCard(content);
+        action(transfer, "Import ZIP", activity::chooseImport);
+        transfer.addView(ui.divider());
+        action(transfer, "Export saved previews", activity::chooseExport);
+        transfer.addView(ui.divider());
+        action(transfer, "Refresh", activity::refreshDashboard);
+
+        section(content, "Storage", null);
+        LinearLayout disk = settingsCard(content);
+        storage = ui.text("Checking storage…", 14, INK);
+        ui.pad(storage, 12, 10, 12, 10);
+        disk.addView(storage);
+        disk.addView(ui.divider());
+        Button clear = action(disk, "Clear data", activity::confirmClear);
+        clear.setTextColor(0xff8b3937);
+        settingsScroll.addView(content);
+        ScrollView restore = settingsScroll;
+        restore.post(() -> restore.scrollTo(0, offsets[SETTINGS]));
+        return settingsScroll;
+    }
+
+    private LinearLayout settingsCard(LinearLayout content) {
+        LinearLayout card = ui.column();
+        card.setBackground(ui.shape(WHITE, 16, true));
+        content.addView(card);
+        return card;
+    }
+
+    private Button action(LinearLayout card, String label, Runnable callback) {
+        Button button = ui.button(label, WHITE);
+        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        ui.pad(button, 12, 6, 12, 6);
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, ui.glyph("Next", MUTED), null);
+        button.setOnClickListener(view -> callback.run());
+        card.addView(button, new LinearLayout.LayoutParams(-1, -2));
+        return button;
+    }
+
+    void setCapture(boolean granted, boolean connected) {
+        this.granted = granted;
+        ready = granted && connected;
+        if (page == SETUP) {
+            setupCheck.refresh(granted, connected);
+            return;
+        }
+        if (captureTitle == null) return;
+        if (captureDot != null) captureDot.setBackground(ui.shape(ready ? ACCENT : MUTED, 6, false));
+        captureTitle.setText(ready ? "Capture active" : granted ? "Waiting for Android" : "Notification access required");
+        captureDetail.setText(ready ? "New notification previews are saved on this device."
+                : granted ? "Notification access is enabled. The listener is still connecting."
+                : "Allow notification access to save WhatsApp previews.");
+        if (enableAccess != null) enableAccess.setVisibility(granted ? View.GONE : View.VISIBLE);
+    }
+
+    void refresh() {
+        if (!active) return;
+        root.removeCallbacks(searchRefresh);
+        activity.updateCaptureStatus();
+        if (page == SETUP) return;
+        int request = ++generation;
+        int screen = page;
+        int limit = limits[screen];
+        String term = query, historyTerm = historyQuery;
+        String source = historySource, app = historyApp, key = historyKey, fallback = historyFallback;
+        if (screen == SETTINGS) archiveState.setText(activity.archiveSummary());
+        CaptureService.STORAGE.execute(() -> {
+            try {
+                MessageStore store = MessageStore.get(activity);
+                switch (screen) {
+                    case SETTINGS:
+                        long[] stats = store.storageInfo();
+                        deliver(request, () -> storage.setText(stats[0] + " saved previews\n"
+                                + Formatter.formatShortFileSize(activity, stats[1]) + " in attachment files"));
+                        break;
+                    case HOME:
+                        List<MessageStore.Conversation> chats = store.conversations(term, limit + 1);
+                        deliver(request, () -> showChats(chats, term, limit));
+                        break;
+                    default:
+                        List<MessageStore.Preview> previews = screen == MEDIA ? store.attachments(limit + 1)
+                                : store.conversationHistory(source, app, key, fallback, historyTerm, limit + 1);
+                        deliver(request, () -> showPreviews(previews, limit, screen));
+                }
+            } catch (RuntimeException failure) {
+                deliver(request, () -> {
+                    if (screen == SETTINGS) storage.setText("Storage information unavailable");
+                    else empty("Unable to read saved previews", "Use Refresh to try again.", false);
+                });
+            }
+        });
+    }
+
+    private void deliver(int request, Runnable action) {
+        activity.runOnUiThread(() -> {
+            if (active && generation == request && !activity.isDestroyed()) action.run();
+        });
+    }
+
+    private void showChats(List<MessageStore.Conversation> rows, String term, int limit) {
+        rememberPosition();
+        boolean searching = !term.trim().isEmpty();
+        filterDescription.setText(searching && !rows.isEmpty() ? "Conversations matching your search" : "");
+        filterDescription.setVisibility(searching && !rows.isEmpty() ? View.VISIBLE : View.GONE);
+        more.setVisibility(rows.size() > limit ? View.VISIBLE : View.GONE);
+        conversations.replace(rows.subList(0, Math.min(rows.size(), limit)));
+        if (rows.isEmpty()) {
+            empty(searching ? "No matching previews" : "No saved conversations",
+                    searching ? "Try a different chat, sender or message." : ready
+                            ? "New WhatsApp notification previews will appear here."
+                            : "Saved previews will appear here after capture begins.", !searching && !granted);
+        } else {
+            empty.setVisibility(View.GONE);
+        }
+        restoreList();
+    }
+
+    private void showPreviews(List<MessageStore.Preview> rows, int limit, int screen) {
+        rememberPosition();
+        more.setVisibility(rows.size() > limit ? View.VISIBLE : View.GONE);
+        List<MessageStore.Preview> visible = rows.subList(0, Math.min(rows.size(), limit));
+        attachmentCards.replace(visible);
+        if (screen == MEDIA) {
+            boolean available = visible.stream().anyMatch(row -> row.mediaPath != null);
+            mediaSummary.setVisibility(!available && !visible.isEmpty() ? View.VISIBLE : View.GONE);
+        }
+        if (rows.isEmpty()) {
+            empty(screen == MEDIA ? "No media saved" : "No saved messages",
+                    screen == MEDIA ? "Captured, archived and imported attachments will appear here."
+                            : "Saved notifications for this conversation will appear here.", false);
+        } else {
+            empty.setVisibility(View.GONE);
+        }
+        restoreList();
+    }
+
+    private void restoreList() {
+        int position = Math.min(positions[page], Math.max(0, list.getCount() - 1));
+        if (list.getFirstVisiblePosition() != position || position > 0 || offsets[page] != 0) {
+            list.setSelectionFromTop(position, offsets[page]);
+        }
+        restoring = false;
+    }
+
+    private void empty(String name, String detail, boolean offerAccess) {
+        empty.setVisibility(View.VISIBLE);
+        emptyTitle.setText(name);
+        emptyDetail.setText(detail);
+        emptyAccess.setVisibility(offerAccess ? View.VISIBLE : View.GONE);
+    }
+
+    static String sourceLabel(String app) {
+        if ("com.whatsapp.w4b".equals(app)) return "WhatsApp Business";
+        if ("com.whatsapp".equals(app)) return "WhatsApp";
+        if ("import".equals(app)) return "Imported chat";
+        return "";
+    }
+
+    static String date(long timestamp) {
+        return DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(timestamp));
+    }
+
+    private final class Conversations extends BaseAdapter {
+        private List<MessageStore.Conversation> rows = new ArrayList<>();
+
+        void replace(List<MessageStore.Conversation> rows) {
+            this.rows = rows;
+            notifyDataSetChanged();
+        }
+
+        @Override public int getCount() { return rows.size(); }
+        @Override public MessageStore.Conversation getItem(int position) { return rows.get(position); }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override public View getView(int position, View recycled, ViewGroup parent) {
+            ChatRow row = recycled instanceof ChatRow ? (ChatRow) recycled : new ChatRow();
+            row.bind(getItem(position));
+            return row;
+        }
+    }
+
+    private final class ChatRow extends LinearLayout {
+        final TextView avatar, name, snippet, meta;
+
+        ChatRow() {
+            super(activity);
+            setOrientation(VERTICAL);
+            setScreenReaderFocusable(true);
+            ui.pad(this, 0, 0, 0, 8);
+            LinearLayout card = ui.row();
+            ui.pad(card, 12, 13, 12, 13);
+            card.setMinimumHeight(ui.dp(76));
+            card.setBackground(ui.shape(WHITE, 16, true));
+            avatar = ui.heading("", 15);
+            avatar.setAccessibilityHeading(false);
+            avatar.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            avatar.setGravity(Gravity.CENTER);
+            avatar.setBackground(ui.shape(SAGE, 22, false));
+            card.addView(avatar, new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
+            LinearLayout copy = ui.column();
+            ui.pad(copy, 11, 0, 8, 0);
+            name = ui.heading("", 16);
+            name.setMaxLines(2);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            copy.addView(name);
+            snippet = ui.text("", 14, INK);
+            snippet.setMaxLines(2);
+            snippet.setEllipsize(TextUtils.TruncateAt.END);
+            copy.addView(snippet);
+            meta = ui.text("", 12, MUTED);
+            copy.addView(meta);
+            card.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+            View next = new View(activity);
+            next.setBackground(ui.glyph("Next", MUTED));
+            card.addView(next, new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19)));
+            addView(card, new LinearLayout.LayoutParams(-1, -2));
+            setBackground(ui.tap(BG, 16, false));
+        }
+
+        void bind(MessageStore.Conversation item) {
+            String chat = item.title.isEmpty() ? "Conversation" : item.title;
+            avatar.setText(initials(chat));
+            name.setText(chat);
+            snippet.setText((item.sender.isEmpty() || item.sender.equals(item.title) ? "" : item.sender + ": ")
+                    + item.snippet);
+            String source = sourceLabel(item.app);
+            meta.setText(source.isEmpty() ? date(item.timestamp) : date(item.timestamp) + " · " + source);
+        }
+    }
+
+    private static String initials(String title) {
+        StringBuilder initials = new StringBuilder();
+        for (String word : title.trim().split("\\s+")) {
+            if (word.isEmpty()) continue;
+            initials.appendCodePoint(word.codePointAt(0));
+            if (initials.codePointCount(0, initials.length()) == 2) break;
+        }
+        return initials.toString().toUpperCase(Locale.getDefault());
+    }
+}
