@@ -10,5 +10,6 @@ if ! command -v javac >/dev/null; then
 fi
 mapfile -d '' sources < <(find android/src -name '*.java' -print0)
 "${compiler[@]}" -source 8 -target 8 -Xlint:-options -cp "$platform" \
-    -d "$work" "${sources[@]}" tests/MediaChecks.java
+    -d "$work" "${sources[@]}" tests/MediaChecks.java tests/BackupChecks.java
 java -cp "$work:$platform" dev.waview.app.MediaChecks
+java -cp "$work:$platform" dev.waview.app.BackupChecks

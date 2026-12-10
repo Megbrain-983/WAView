@@ -10,8 +10,9 @@ final class MediaFiles {
     enum State { NONE, UNAVAILABLE, MISSING, INCOMPLETE, SAVED }
 
     static final Pattern MEDIA = Pattern.compile("(?:media|notification)--?[0-9]+\\.bin");
-    static final Pattern ARCHIVE = Pattern.compile("[a-f0-9]{64}\\.bin");
+    static final Pattern ARCHIVE = Pattern.compile("(?:[a-f0-9]{64}|backup--?[0-9]+)\\.bin");
     static final Pattern IMPORT_TEMP = Pattern.compile("chat--?[0-9]+\\.zip");
+    static final Pattern BACKUP_TEMP = Pattern.compile("backup-restore--?[0-9]+\\.part");
 
     private MediaFiles() {}
 

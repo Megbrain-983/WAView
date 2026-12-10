@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 final class MessageStore extends SQLiteOpenHelper {
     static final String NAME = "previews.db";
@@ -524,6 +525,38 @@ final class MessageStore extends SQLiteOpenHelper {
                 query.isEmpty() ? null : new String[]{query, query, query});
     }
 
+    Cursor backupRows() {
+        return getReadableDatabase().rawQuery("SELECT " + FIELDS + " FROM previews ORDER BY id", null);
+    }
+
+    boolean hasHistory() {
+        return hasHistory(getReadableDatabase());
+    }
+
+    private static boolean hasHistory(SQLiteDatabase db) {
+        try (Cursor cursor = db.rawQuery("SELECT 1 FROM previews LIMIT 1", null)) {
+            return cursor.moveToFirst();
+        }
+    }
+
+    interface BackupRows {
+        int restore(Consumer<Preview> insert) throws IOException;
+    }
+
+    // Keep restored rows invisible until the complete, authenticated payload parses successfully.
+    int restoreBackup(BackupRows rows) throws IOException {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            if (hasHistory(db)) throw new EncryptedBackup.RequiresEmptyStore();
+            int count = rows.restore(row -> db.insertOrThrow("previews", null, values(row)));
+            db.setTransactionSuccessful();
+            return count;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     private List<Preview> queryPreviews(String sql, String[] args) {
         return queryPreviews(sql, args, 0);
     }
@@ -661,7 +694,8 @@ final class MessageStore extends SQLiteOpenHelper {
             }
             recovered = MediaFiles.removeOrphans(mediaDir, MediaFiles.MEDIA, referenced)
                     & MediaFiles.removeOrphans(archiveDir, MediaFiles.ARCHIVE, referenced)
-                    & MediaFiles.removeOrphans(cacheDir, MediaFiles.IMPORT_TEMP, Collections.emptySet());
+                    & MediaFiles.removeOrphans(cacheDir, MediaFiles.IMPORT_TEMP, Collections.emptySet())
+                    & MediaFiles.removeOrphans(cacheDir, MediaFiles.BACKUP_TEMP, Collections.emptySet());
         } catch (IOException | RuntimeException failure) {
             // An unreadable reference must not cause a file to be discarded.
         }

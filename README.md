@@ -65,6 +65,9 @@ The app has explicit Export and Clear buttons.
   as Android allows. WAView also checks on launch if cleanup is due. This
   changes WAView's own history and copies. Database pages freed by deletion can
   be reused by SQLite, so the database file size may stay the same.
+- **Settings → Import and export** can create a passphrase-protected backup of
+  saved history and media and restore it into empty WAView history. See the
+  [encrypted backup guide](docs/BACKUP.md) for instructions and limits.
 - The JSONL export is unencrypted text and includes media availability/type metadata; it does
   not bundle media files. Keep exports private and delete copies you no longer need.
 - Tap **Save media** on an attachment to copy the file WAView stored to Downloads or

@@ -41,10 +41,11 @@ public final class MediaProbe extends Instrumentation {
                 MediaRecoveryProbe.verifyRestart(getTargetContext());
                 DatabaseProbe.run(getTargetContext());
                 RetentionProbe.run(getTargetContext());
+                BackupProbe.run(getTargetContext());
                 GalleryProbe.run(this);
                 result.putString("stream", "Media probe restart passed. Recovery preserved referenced files, "
                         + "removed orphans and retried a blocked clear. Database upgrades, paging, "
-                        + "storage retention, gallery filters, summaries, themes and recreation passed.\n");
+                        + "storage retention, encrypted backup, gallery filters, summaries, themes and recreation passed.\n");
                 finish(Activity.RESULT_OK, result);
                 return;
             }

@@ -36,6 +36,8 @@ public final class MainActivity extends Activity {
     private static final int IMPORT = 2;
     private static final int SAVE_MEDIA = 3;
     private static final int ARCHIVE_FOLDER = 4;
+    private static final int BACKUP_CREATE = 5;
+    private static final int BACKUP_RESTORE = 6;
     private Dashboard dashboard;
     private boolean resumed;
     private String pendingMediaPath;
@@ -267,6 +269,18 @@ public final class MainActivity extends Activity {
         startActivityForResult(intent, IMPORT);
     }
 
+    void chooseBackup(boolean restore) {
+        Intent picker = new Intent(restore ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(restore ? "*/*" : "application/octet-stream");
+        if (!restore) picker.putExtra(Intent.EXTRA_TITLE, "waview-backup.wvb");
+        try {
+            startActivityForResult(picker, restore ? BACKUP_RESTORE : BACKUP_CREATE);
+        } catch (android.content.ActivityNotFoundException failure) {
+            toast("No file picker is available");
+        }
+    }
+
     void chooseMediaDestination(MessageStore.Preview preview) {
         if (pendingMediaPath != null) return;
         pendingMediaPath = preview.mediaPath;
@@ -297,6 +311,10 @@ public final class MainActivity extends Activity {
             return;
         }
         Uri uri = data.getData();
+        if (request == BACKUP_CREATE || request == BACKUP_RESTORE) {
+            new BackupSettings(this).show(uri, request == BACKUP_RESTORE);
+            return;
+        }
         if (request == ARCHIVE_FOLDER) {
             if (!DocumentsContract.isTreeUri(uri)) {
                 toast("Choose the WhatsApp Media folder");

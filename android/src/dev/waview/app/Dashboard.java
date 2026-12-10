@@ -529,6 +529,10 @@ final class Dashboard {
         transfer.addView(ui.divider());
         action(transfer, "Export saved previews", activity::chooseExport);
         transfer.addView(ui.divider());
+        action(transfer, "Create encrypted backup", () -> activity.chooseBackup(false));
+        transfer.addView(ui.divider());
+        action(transfer, "Restore encrypted backup", () -> activity.chooseBackup(true));
+        transfer.addView(ui.divider());
         action(transfer, "Refresh", activity::refreshDashboard);
 
         section(content, "Storage", null);
