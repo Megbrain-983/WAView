@@ -49,7 +49,7 @@ final class GalleryProbe {
         try {
             instrumentation.runOnMainSync(() -> verifyAccessAction((MainActivity) activity));
             await(() -> find(automation, "Notification access required") != null, "Permission state");
-            await(() -> findPrefix(automation, "16 saved previews") != null, "Home storage summary");
+            await(() -> findPrefix(automation, "125 saved previews") != null, "Home storage summary");
             instrumentation.runOnMainSync(() -> findView(activity.getWindow().getDecorView(), EditText.class)
                     .setText("Synthetic gallery"));
             await(() -> find(automation, "1 matching conversation") != null, "Home search");
@@ -72,6 +72,14 @@ final class GalleryProbe {
             press(automation, "Any availability");
             press(automation, "Saved files");
             await(() -> findPrefix(automation, "Gallery clip") != null, "Saved videos");
+            AtomicInteger firstPage = new AtomicInteger();
+            instrumentation.runOnMainSync(() -> {
+                ListView gallery = findView(activity.getWindow().getDecorView(), ListView.class);
+                firstPage.set(gallery.getCount());
+                gallery.setSelectionFromTop(gallery.getCount() - 2, 0);
+            });
+            press(automation, "Load more");
+            await(() -> listCount(instrumentation, activity) > firstPage.get(), "Gallery did not append older rows");
             instrumentation.runOnMainSync(() -> findView(activity.getWindow().getDecorView(), ListView.class)
                     .setSelectionFromTop(5, 0));
             await(() -> position(instrumentation, activity) > 0, "Gallery scroll");
@@ -179,16 +187,16 @@ final class GalleryProbe {
         Files.write(empty.toPath(), new byte[0]);
         store.save(Arrays.asList(video(30, new File(dir, "media-800003.bin").getPath()),
                 video(29, empty.getPath()), video(28, saved.getPath())));
-        require(store.attachments(VIDEO, SAVED, 1).get(0).messageTime == 28,
+        require(store.attachments(VIDEO, SAVED, null, 1).get(0).messageTime == 28,
                 "Saved filter limited candidates before checking their files");
-        List<MessageStore.Preview> unavailable = store.attachments(VIDEO, UNAVAILABLE, 10);
+        List<MessageStore.Preview> unavailable = store.attachments(VIDEO, UNAVAILABLE, null, 10);
         require(unavailable.size() == 2
                 && unavailable.get(0).mediaState == MediaFiles.State.MISSING
                 && unavailable.get(1).mediaState == MediaFiles.State.INCOMPLETE, "Unavailable filter");
-        for (int i = 1; i <= 13; i++) store.save(Collections.singletonList(video(i, saved.getPath())));
+        for (int i = 101; i <= 222; i++) store.save(Collections.singletonList(video(i, saved.getPath())));
         MessageStore.StorageSummary summary = store.storageInfo();
-        require(summary.previews == 16 && summary.attachmentBytes == ProbeProvider.SAMPLE.length
-                && summary.lastNotification == 30, "Real storage and capture totals");
+        require(summary.previews == 125 && summary.attachmentBytes == ProbeProvider.SAMPLE.length
+                && summary.lastNotification == 222, "Real storage and capture totals");
     }
 
     private static MessageStore.Preview video(long time, String path) {
@@ -200,6 +208,13 @@ final class GalleryProbe {
         AtomicInteger result = new AtomicInteger();
         instrumentation.runOnMainSync(() ->
                 result.set(findView(activity.getWindow().getDecorView(), ListView.class).getFirstVisiblePosition()));
+        return result.get();
+    }
+
+    private static int listCount(Instrumentation instrumentation, Activity activity) {
+        AtomicInteger result = new AtomicInteger();
+        instrumentation.runOnMainSync(() ->
+                result.set(findView(activity.getWindow().getDecorView(), ListView.class).getCount()));
         return result.get();
     }
 

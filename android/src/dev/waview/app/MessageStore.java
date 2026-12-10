@@ -16,18 +16,29 @@ import java.util.Set;
 
 final class MessageStore extends SQLiteOpenHelper {
     static final String NAME = "previews.db";
+    private static final int VERSION = 4;
     private static final String MESSAGE = "notification_key=? AND sender=? AND message_time=? AND body=?";
     private static final String FIELDS = "notification_key,package_name,chat,sender,body,message_time,"
-            + "captured_at,media_path,media_mime,source";
+            + "captured_at,media_path,media_mime,source,id";
     private static final String MATCH = "(instr(lower(chat), lower(?)) > 0"
             + " OR instr(lower(sender), lower(?)) > 0 OR instr(lower(body), lower(?)) > 0)";
     // ZIP rows share an archive digest but use per-message suffixes. Old imports share a whole key.
-    private static final String CONVERSATIONS = "WITH conversations AS (SELECT *, CASE"
+    private static final String CONVERSATION_KEY = "CASE"
             + " WHEN source='import' AND substr(notification_key,72,1)=':'"
-            + " THEN substr(notification_key,1,71) ELSE notification_key END AS conversation_key,"
-            + " CASE WHEN source='notification' AND substr(notification_key,1,length(package_name)+1)"
-            + " <> package_name||':' THEN chat ELSE '' END AS fallback_chat"
-            + " FROM previews WHERE source<>'archive') ";
+            + " THEN substr(notification_key,1,71) ELSE notification_key END";
+    private static final String FALLBACK_CHAT = "CASE WHEN source='notification'"
+            + " AND substr(notification_key,1,length(package_name)+1) <> package_name||':'"
+            + " THEN chat ELSE '' END";
+    private static final String CHAT_ROWS = "source<>'archive'";
+    private static final String MEDIA_ROWS = "(media_path IS NOT NULL OR media_mime IS NOT NULL)";
+    private static final String NEWEST_FIRST = " ORDER BY message_time DESC,id DESC";
+    private static final String CONVERSATIONS = "WITH conversations AS (SELECT *, "
+            + CONVERSATION_KEY + " AS conversation_key, " + FALLBACK_CHAT
+            + " AS fallback_chat FROM previews WHERE " + CHAT_ROWS + ") ";
+    static final String CHAT_INDEX = "CREATE INDEX previews_conversation ON previews(source,package_name,"
+            + CONVERSATION_KEY + "," + FALLBACK_CHAT + ",message_time DESC,id DESC) WHERE " + CHAT_ROWS;
+    static final String MEDIA_INDEX = "CREATE INDEX previews_media ON previews(message_time DESC,id DESC) WHERE "
+            + MEDIA_ROWS;
     private static MessageStore instance;
     private final File mediaDir;
     final File archiveDir;
@@ -36,13 +47,13 @@ final class MessageStore extends SQLiteOpenHelper {
 
     static synchronized MessageStore get(Context context) {
         if (instance == null) {
-            instance = new MessageStore(context.getApplicationContext());
+            instance = new MessageStore(context.getApplicationContext(), NAME);
         }
         return instance;
     }
 
-    private MessageStore(Context context) {
-        super(context, NAME, null, 3);
+    MessageStore(Context context, String name) {
+        super(context, name, null, VERSION);
         mediaDir = new File(context.getFilesDir(), "media");
         archiveDir = new File(context.getFilesDir(), "archive");
         cacheDir = context.getCacheDir();
@@ -59,6 +70,7 @@ final class MessageStore extends SQLiteOpenHelper {
                 + "UNIQUE(notification_key, sender, message_time, body))");
         db.execSQL("CREATE INDEX previews_time ON previews(message_time DESC, id DESC)");
         createArchiveBaseline(db);
+        createPageIndexes(db);
     }
 
     @Override
@@ -69,10 +81,40 @@ final class MessageStore extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE previews ADD COLUMN source TEXT NOT NULL DEFAULT 'notification'");
         }
         if (oldVersion < 3) createArchiveBaseline(db);
+        if (oldVersion < 4) createPageIndexes(db);
     }
 
     private static void createArchiveBaseline(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE archive_baseline (media_key TEXT PRIMARY KEY NOT NULL)");
+    }
+
+    private static void createPageIndexes(SQLiteDatabase db) {
+        db.execSQL(CHAT_INDEX);
+        db.execSQL(MEDIA_INDEX);
+    }
+
+    static final class PageKey {
+        final long time, id;
+
+        PageKey(long time, long id) {
+            this.time = time;
+            this.id = id;
+        }
+    }
+
+    private static String olderThan(boolean paging) {
+        return paging ? " AND (message_time,id)<(?,?)" : "";
+    }
+
+    private static String[] pageArguments(PageKey before, int limit, String... parts) {
+        List<String> args = new ArrayList<>();
+        Collections.addAll(args, parts);
+        if (before != null) {
+            args.add(Long.toString(before.time));
+            args.add(Long.toString(before.id));
+        }
+        args.add(Integer.toString(limit));
+        return args.toArray(new String[0]);
     }
 
     void replaceArchiveBaseline(Set<String> keys) {
@@ -132,6 +174,7 @@ final class MessageStore extends SQLiteOpenHelper {
         final String mediaMime;
         final String source;
         final MediaFiles.State mediaState;
+        final PageKey pageKey;
 
         Preview(String notificationKey, String packageName, String chat, String sender,
                 String body, long messageTime, long capturedAt) {
@@ -144,12 +187,12 @@ final class MessageStore extends SQLiteOpenHelper {
                 String mediaMime, String source) {
             this(notificationKey, packageName, chat, sender, body, messageTime, capturedAt, mediaPath,
                     mediaMime, source, mediaPath != null ? MediaFiles.State.SAVED
-                            : mediaMime == null ? MediaFiles.State.NONE : MediaFiles.State.UNAVAILABLE);
+                            : mediaMime == null ? MediaFiles.State.NONE : MediaFiles.State.UNAVAILABLE, null);
         }
 
         private Preview(String notificationKey, String packageName, String chat, String sender, String body,
                         long messageTime, long capturedAt, String mediaPath, String mediaMime, String source,
-                        MediaFiles.State mediaState) {
+                        MediaFiles.State mediaState, PageKey pageKey) {
             this.notificationKey = notificationKey;
             this.packageName = packageName;
             this.chat = chat;
@@ -161,6 +204,7 @@ final class MessageStore extends SQLiteOpenHelper {
             this.mediaMime = mediaMime;
             this.source = source;
             this.mediaState = mediaState;
+            this.pageKey = pageKey;
         }
 
         Preview withMedia(String path, String mime) {
@@ -172,6 +216,7 @@ final class MessageStore extends SQLiteOpenHelper {
     static final class Conversation {
         final String source, app, key, fallbackChat, title, sender, snippet;
         final long timestamp;
+        final PageKey pageKey;
 
         Conversation(Cursor row) {
             source = row.getString(0);
@@ -182,57 +227,78 @@ final class MessageStore extends SQLiteOpenHelper {
             sender = row.getString(5);
             snippet = row.getString(6);
             timestamp = row.getLong(7);
+            pageKey = new PageKey(timestamp, row.getLong(8));
         }
     }
 
-    List<Conversation> conversations(String search, int limit) {
+    List<Conversation> conversations(String search, PageKey before, int limit) {
         String query = search.trim();
-        String count = Integer.toString(limit);
-        String[] args = query.isEmpty() ? new String[]{count} : new String[]{query, query, query, count};
+        String[] args = query.isEmpty() ? pageArguments(before, limit)
+                : pageArguments(before, limit, query, query, query);
         List<Conversation> result = new ArrayList<>();
-        try (Cursor cursor = getReadableDatabase().rawQuery(conversationListSql(!query.isEmpty()), args)) {
+        try (Cursor cursor = getReadableDatabase().rawQuery(conversationListSql(!query.isEmpty(), before != null), args)) {
             while (cursor.moveToNext()) result.add(new Conversation(cursor));
         }
         return result;
     }
 
-    static String conversationListSql(boolean searching) {
+    static String conversationListSql(boolean searching, boolean paging) {
+        if (searching) {
+            return CONVERSATIONS + ", matches AS (SELECT DISTINCT source,package_name,conversation_key,fallback_chat"
+                    + " FROM conversations WHERE " + MATCH + ")"
+                    + " SELECT matches.source,matches.package_name,matches.conversation_key,matches.fallback_chat,"
+                    + " latest.chat,latest.sender,latest.body,latest.message_time,latest.id"
+                    + " FROM matches JOIN previews latest ON latest.id=(SELECT id FROM previews WHERE " + CHAT_ROWS
+                    + " AND source=matches.source AND package_name=matches.package_name"
+                    + " AND " + CONVERSATION_KEY + "=matches.conversation_key"
+                    + " AND " + FALLBACK_CHAT + "=matches.fallback_chat" + NEWEST_FIRST + " LIMIT 1)"
+                    + " WHERE 1=1" + olderThan(paging) + NEWEST_FIRST + " LIMIT ?";
+        }
         String group = "PARTITION BY source,package_name,conversation_key,fallback_chat";
         return CONVERSATIONS + ", ranked AS (SELECT *, row_number() OVER (" + group
-                + " ORDER BY message_time DESC,id DESC) AS position,"
-                + (searching ? "max(CASE WHEN " + MATCH + " THEN 1 ELSE 0 END) OVER (" + group + ")" : "1")
-                + " AS matched FROM conversations)"
-                + " SELECT source,package_name,conversation_key,fallback_chat,chat,sender,body,message_time"
-                + " FROM ranked WHERE position=1 AND matched=1 ORDER BY message_time DESC,id DESC LIMIT ?";
+                + NEWEST_FIRST + ") AS position FROM conversations)"
+                + " SELECT source,package_name,conversation_key,fallback_chat,chat,sender,body,message_time,id"
+                + " FROM ranked WHERE position=1" + olderThan(paging) + NEWEST_FIRST + " LIMIT ?";
     }
 
     List<Preview> conversationHistory(String source, String app, String key, String fallbackChat,
-                                      String search, int limit) {
+                                      String search, PageKey before, int limit) {
         String query = search.trim();
-        String count = Integer.toString(limit);
-        return queryPreviews(historySql(!query.isEmpty()), query.isEmpty()
-                ? new String[]{source, app, key, fallbackChat, count}
-                : new String[]{source, app, key, fallbackChat, query, query, query, count});
+        return queryPreviews(historySql(!query.isEmpty(), before != null), query.isEmpty()
+                ? pageArguments(before, limit, source, app, key, fallbackChat)
+                : pageArguments(before, limit, source, app, key, fallbackChat, query, query, query));
     }
 
-    static String historySql(boolean searching) {
-        return CONVERSATIONS + "SELECT " + FIELDS + " FROM conversations"
-                + " WHERE source=? AND package_name=? AND conversation_key=? AND fallback_chat=?"
-                + (searching ? " AND " + MATCH : "") + " ORDER BY message_time DESC,id DESC LIMIT ?";
+    static String historySql(boolean searching, boolean paging) {
+        return "SELECT " + FIELDS + " FROM previews WHERE " + CHAT_ROWS
+                + " AND source=? AND package_name=? AND " + CONVERSATION_KEY + "=? AND " + FALLBACK_CHAT + "=?"
+                + (searching ? " AND " + MATCH : "") + olderThan(paging) + NEWEST_FIRST + " LIMIT ?";
     }
 
     enum AttachmentType { ALL, PHOTO, VIDEO, OTHER }
     enum Availability { ANY, SAVED, UNAVAILABLE }
 
-    List<Preview> attachments(AttachmentType type, Availability availability, int limit) {
-        String sql = attachmentsSql(type);
+    List<Preview> attachments(AttachmentType type, Availability availability, PageKey before, int limit) {
         if (availability == Availability.ANY) {
-            return queryPreviews(sql + " LIMIT ?", new String[]{Integer.toString(limit)});
+            return queryPreviews(attachmentsSql(type, before != null) + " LIMIT ?", pageArguments(before, limit));
         }
-        return queryPreviews(sql, null, availability, limit);
+        List<Preview> matches = new ArrayList<>();
+        int scanSize = 256;
+        while (matches.size() < limit) {
+            List<Preview> batch = queryPreviews(attachmentsSql(type, before != null) + " LIMIT ?",
+                    pageArguments(before, scanSize));
+            for (Preview row : batch) {
+                boolean saved = row.mediaState == MediaFiles.State.SAVED;
+                if (saved == (availability == Availability.SAVED)) matches.add(row);
+                if (matches.size() == limit) return matches;
+            }
+            if (batch.size() < scanSize) break;
+            before = batch.get(batch.size() - 1).pageKey;
+        }
+        return matches;
     }
 
-    static String attachmentsSql(AttachmentType type) {
+    static String attachmentsSql(AttachmentType type, boolean paging) {
         String condition;
         switch (type) {
             case PHOTO: condition = " AND media_mime LIKE 'image/%'"; break;
@@ -243,8 +309,8 @@ final class MessageStore extends SQLiteOpenHelper {
                 break;
             default: condition = "";
         }
-        return "SELECT " + FIELDS + " FROM previews WHERE (media_path IS NOT NULL OR media_mime IS NOT NULL)"
-                + condition + " ORDER BY media_path IS NULL,message_time DESC,id DESC";
+        return "SELECT " + FIELDS + " FROM previews WHERE " + MEDIA_ROWS
+                + condition + olderThan(paging) + NEWEST_FIRST;
     }
 
     static String setupTextSql() {
@@ -423,19 +489,13 @@ final class MessageStore extends SQLiteOpenHelper {
 
     // A positive file limit collects only rows whose attachment still exists.
     private List<Preview> queryPreviews(String sql, String[] args, int fileLimit) {
-        return queryPreviews(sql, args, fileLimit > 0 ? Availability.SAVED : Availability.ANY, fileLimit);
-    }
-
-    private List<Preview> queryPreviews(String sql, String[] args, Availability availability, int limit) {
         List<Preview> result = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(sql, args)) {
-            while ((limit == 0 || result.size() < limit) && cursor.moveToNext()) {
+            while ((fileLimit == 0 || result.size() < fileLimit) && cursor.moveToNext()) {
                 String path = cursor.getString(7);
                 String mime = cursor.getString(8);
                 MediaFiles.State mediaState = MediaFiles.state(path, mime);
-                boolean saved = mediaState == MediaFiles.State.SAVED;
-                if ((availability == Availability.SAVED && !saved)
-                        || (availability == Availability.UNAVAILABLE && saved)) continue;
+                if (fileLimit > 0 && mediaState != MediaFiles.State.SAVED) continue;
                 if (path != null && mediaState != MediaFiles.State.SAVED) {
                     CaptureService.diagnostic("database attachment file unavailable");
                     path = null;
@@ -443,7 +503,8 @@ final class MessageStore extends SQLiteOpenHelper {
                 }
                 result.add(new Preview(cursor.getString(0), cursor.getString(1),
                         cursor.getString(2), cursor.getString(3), cursor.getString(4),
-                        cursor.getLong(5), cursor.getLong(6), path, mime, cursor.getString(9), mediaState));
+                        cursor.getLong(5), cursor.getLong(6), path, mime, cursor.getString(9), mediaState,
+                        new PageKey(cursor.getLong(5), cursor.getLong(10))));
             }
         }
         return result;

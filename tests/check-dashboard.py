@@ -4,15 +4,18 @@ import sqlite3
 import sys
 from pathlib import Path
 
-home, search, history, search_history, media, photos, videos, other, storage, test_text, test_photos, confirm_photo = (
-    line for line in Path(sys.argv[1]).read_text().splitlines()
-    if line.startswith(("WITH ", "SELECT "))
-)
+lines = Path(sys.argv[1]).read_text().splitlines()
+(home, search, history, search_history, media, photos, videos, other, storage,
+ test_text, test_photos, confirm_photo, history_next, search_history_next, search_next, media_next) = (
+    line for line in lines if line.startswith(("WITH ", "SELECT ")))
 store = Path("android/src/dev/waview/app/MessageStore.java").read_text()
 schema = store.split('db.execSQL("CREATE TABLE previews (', 1)[1].split(");", 1)[0]
 ddl = "CREATE TABLE previews (" + "".join(re.findall(r'"([^"\n]*)"', '"' + schema))
 db = sqlite3.connect(":memory:")
 db.execute(ddl)
+for line in lines:
+    if line.startswith("CREATE INDEX"):
+        db.execute(line)
 
 
 def preview(key, app, chat, body, timestamp, sender="Ada", source="notification",
@@ -84,3 +87,21 @@ assert [row[0] for row in db.execute(test_photos, ("20",))] == ["test-photo"]
 assert db.execute(confirm_photo, ("20", "test-thumbnail")).fetchone() is None
 assert db.execute(confirm_photo, ("20", "test-photo")).fetchone()[0] == "test-photo"
 print("Setup checks passed: permission states, fresh notification text, and archive-only photo matching")
+
+preview("com.whatsapp:room", "com.whatsapp", "Team", "Needle tie", 2)
+preview("com.whatsapp:room2", "com.whatsapp", "Team", "Needle in other room", 2,
+        mime="video/mp4")
+query = ("needle",) * 3
+first = db.execute(search, (*query, 1)).fetchone()
+second = db.execute(search_next, (*query, *first[-2:], 1)).fetchone()
+assert (first[2], second[2]) == ("com.whatsapp:room2", "com.whatsapp:room")
+assert db.execute(search_next, (*query, *second[-2:], 1)).fetchone() is None
+initial = db.execute(history, (*identity, 1)).fetchone()
+assert initial[4] == "Needle tie"
+remaining = db.execute(history_next, (*identity, initial[5], initial[-1], 20)).fetchall()
+assert [row[4] for row in remaining] == ["Newest", "Old needle"]
+assert [row[4] for row in db.execute(search_history_next,
+        (*identity, *query, initial[5], initial[-1], 20))] == ["Old needle"]
+gallery = db.execute(media).fetchall()
+assert gallery[1:] == db.execute(media_next, (gallery[0][5], gallery[0][-1])).fetchall()
+print("Cursor paging passed: timestamp ties, search groups, history and gallery")

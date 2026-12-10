@@ -12,3 +12,6 @@ fi
     -d "$work" android/src/dev/waview/app/*.java tests/DashboardQueries.java
 java -cp "$work:$platform" dev.waview.app.DashboardQueries > "$work/queries"
 python3 tests/check-dashboard.py "$work/queries"
+if [[ "${1:-}" == --benchmark ]]; then
+    python3 tests/benchmark-queries.py "$work/queries"
+fi

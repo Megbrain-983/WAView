@@ -62,6 +62,8 @@ final class Dashboard {
     private TextView mediaSummary;
     private LinearLayout empty;
     private Conversations conversations;
+    private List<MessageStore.Preview> visiblePreviews = Collections.emptyList();
+    private MessageStore.PageKey nextPage;
 
     Dashboard(MainActivity activity, LinearLayout root, Bundle state) {
         this.activity = activity;
@@ -245,6 +247,8 @@ final class Dashboard {
         content.setAlpha(1f);
         content.removeAllViews();
         list = null;
+        nextPage = null;
+        visiblePreviews = Collections.emptyList();
         restoring = true;
         settingsScroll = null;
         captureTitle = captureDetail = null;
@@ -357,10 +361,7 @@ final class Dashboard {
         view.addHeaderView(header, null, false);
         more = ui.button(page == HISTORY ? "Load older previews" : "Load more", ui.palette.tint);
         more.setVisibility(View.GONE);
-        more.setOnClickListener(v -> {
-            limits[page] += PAGE;
-            refresh();
-        });
+        more.setOnClickListener(v -> refresh(true));
         view.addFooterView(more, null, false);
         if (page == HOME) {
             conversations = new Conversations();
@@ -381,6 +382,8 @@ final class Dashboard {
         positions[MEDIA] = offsets[MEDIA] = 0;
         limits[MEDIA] = PAGE;
         restoring = true;
+        nextPage = null;
+        visiblePreviews = Collections.emptyList();
         attachmentCards.replace(Collections.emptyList());
         more.setVisibility(View.GONE);
         mediaSummary.setVisibility(View.GONE);
@@ -463,6 +466,7 @@ final class Dashboard {
                 showLoading();
                 more.setVisibility(View.GONE);
                 conversations.replace(Collections.emptyList());
+                nextPage = null;
                 positions[HOME] = offsets[HOME] = 0;
                 limits[HOME] = PAGE;
                 restoring = true;
@@ -576,13 +580,20 @@ final class Dashboard {
     }
 
     void refresh() {
+        refresh(false);
+    }
+
+    private void refresh(boolean append) {
         if (!active) return;
+        MessageStore.PageKey before = append ? nextPage : null;
+        if (append && before == null) return;
         root.removeCallbacks(searchRefresh);
         activity.updateCaptureStatus();
         if (page == SETUP) return;
         int request = ++generation;
         int screen = page;
-        int limit = limits[screen];
+        int limit = append ? PAGE : limits[screen];
+        if (more != null && screen != SETTINGS) more.setEnabled(false);
         String term = query, historyTerm = historyQuery;
         String source = historySource, app = historyApp, key = historyKey, fallback = historyFallback;
         MessageStore.AttachmentType type = mediaFilters.type();
@@ -598,25 +609,29 @@ final class Dashboard {
                                 + "\n" + countLabel(stats.archiveEntries, "archive entry", "archive entries")));
                         break;
                     case HOME:
-                        List<MessageStore.Conversation> chats = store.conversations(term, limit + 1);
-                        MessageStore.StorageSummary home = term.trim().isEmpty() ? store.storageInfo() : null;
+                        List<MessageStore.Conversation> chats = store.conversations(term, before, limit + 1);
+                        MessageStore.StorageSummary home = !append && term.trim().isEmpty()
+                                ? store.storageInfo() : null;
                         deliver(request, () -> {
                             if (home != null) homeStats.setText(storageSummary(home) + "\n"
                                     + (home.lastNotification == 0 ? "No WhatsApp previews captured yet"
                                     : "Last WhatsApp preview saved " + date(home.lastNotification)));
-                            showChats(chats, term, limit);
+                            showChats(chats, term, limit, append);
                         });
                         break;
                     default:
                         List<MessageStore.Preview> previews = screen == MEDIA
-                                ? store.attachments(type, availability, limit + 1)
-                                : store.conversationHistory(source, app, key, fallback, historyTerm, limit + 1);
-                        deliver(request, () -> showPreviews(previews, limit, screen));
+                                ? store.attachments(type, availability, before, limit + 1)
+                                : store.conversationHistory(source, app, key, fallback, historyTerm, before, limit + 1);
+                        deliver(request, () -> showPreviews(previews, limit, screen, append));
                 }
             } catch (RuntimeException failure) {
                 deliver(request, () -> {
                     if (screen == SETTINGS) storage.setText("Storage information unavailable");
-                    else {
+                    else if (append) {
+                        more.setText("Retry loading more");
+                        more.setEnabled(true);
+                    } else {
                         if (screen == HOME && term.trim().isEmpty()) homeStats.setText("Saved activity unavailable");
                         empty(screen == MEDIA ? "Unable to read attachments" : "Unable to read saved previews",
                                 "", "Retry", () -> {
@@ -644,19 +659,23 @@ final class Dashboard {
         });
     }
 
-    private void showChats(List<MessageStore.Conversation> rows, String term, int limit) {
+    private void showChats(List<MessageStore.Conversation> rows, String term, int limit, boolean append) {
         rememberPosition();
+        List<MessageStore.Conversation> visible = append ? new ArrayList<>(conversations.rows)
+                : new ArrayList<>();
+        visible.addAll(rows.subList(0, Math.min(rows.size(), limit)));
+        updatePage(rows.size() > limit, visible.size(),
+                visible.isEmpty() ? null : visible.get(visible.size() - 1).pageKey);
         boolean searching = !term.trim().isEmpty();
-        int count = rows.size();
+        int count = visible.size();
         if (searching && count > 0) {
-            String summary = count > limit ? "First " + limit + " matching conversations"
+            String summary = nextPage != null ? "First " + count + " matching conversations"
                     : count == 1 ? "1 matching conversation" : count + " matching conversations";
             if (!summary.contentEquals(searchSummary.getText())) searchSummary.setText(summary);
         }
         searchSummary.setVisibility(searching && count > 0 ? View.VISIBLE : View.GONE);
-        more.setVisibility(rows.size() > limit ? View.VISIBLE : View.GONE);
-        conversations.replace(rows.subList(0, Math.min(rows.size(), limit)));
-        if (rows.isEmpty()) {
+        conversations.replace(visible);
+        if (visible.isEmpty()) {
             boolean offerAccess = !searching && !granted;
             empty(searching ? "No matching previews" : "No saved conversations",
                     searching ? "Try a different chat, sender or message." : ready
@@ -670,17 +689,20 @@ final class Dashboard {
         restoreList();
     }
 
-    private void showPreviews(List<MessageStore.Preview> rows, int limit, int screen) {
+    private void showPreviews(List<MessageStore.Preview> rows, int limit, int screen, boolean append) {
         rememberPosition();
-        more.setVisibility(rows.size() > limit ? View.VISIBLE : View.GONE);
-        List<MessageStore.Preview> visible = rows.subList(0, Math.min(rows.size(), limit));
+        List<MessageStore.Preview> visible = append ? new ArrayList<>(visiblePreviews) : new ArrayList<>();
+        visible.addAll(rows.subList(0, Math.min(rows.size(), limit)));
+        visiblePreviews = visible;
+        updatePage(rows.size() > limit, visible.size(),
+                visible.isEmpty() ? null : visible.get(visible.size() - 1).pageKey);
         attachmentCards.replace(visible);
         if (screen == MEDIA) {
             boolean available = visible.stream().anyMatch(row -> row.mediaPath != null);
             mediaSummary.setVisibility(!available && !visible.isEmpty()
                     && mediaFilters.availability() == MessageStore.Availability.ANY ? View.VISIBLE : View.GONE);
         }
-        if (rows.isEmpty()) {
+        if (visible.isEmpty()) {
             if (screen == MEDIA && mediaFilters.isFiltered()) {
                 empty("No matching attachments", "Try a different media type or availability.",
                         "Reset filters", mediaFilters::reset);
@@ -693,6 +715,14 @@ final class Dashboard {
             empty.setVisibility(View.GONE);
         }
         restoreList();
+    }
+
+    private void updatePage(boolean hasMore, int count, MessageStore.PageKey last) {
+        nextPage = hasMore ? last : null;
+        limits[page] = Math.max(PAGE, count);
+        more.setText(page == HISTORY ? "Load older previews" : "Load more");
+        more.setVisibility(hasMore ? View.VISIBLE : View.GONE);
+        more.setEnabled(true);
     }
 
     private void restoreList() {
