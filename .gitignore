@@ -3,6 +3,14 @@ build/
 *.aab
 *.idsig
 *.p12
+*.pfx
+*.pkcs12
 *.jks
 *.keystore
+*.pem
+*.key
+.env
+.env.*
+local.properties
+waview-previews*.jsonl
 __pycache__/

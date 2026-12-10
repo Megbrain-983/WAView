@@ -5,9 +5,13 @@ It uses Android's notification listener and private SQLite storage. The system d
 events when notifications change, so the phone can continue capturing while your laptop
 is switched off. There is no cloud service, polling loop, root access or WhatsApp login.
 
+This repository contains the Android app source, build scripts and tests.
+Build the APK locally on Ubuntu with `bash build.sh --setup`. The build writes
+the signed APK to `build/WAView.apk`.
+
 ## Install and test
 
-1. Install WAView.apk on your own Android 11 or newer phone.
+1. Install `build/WAView.apk` on your own Android 11 or newer phone.
    Android may require you to allow APK installation from the app opening the file.
 2. Open WAView and tap Notification access. Enable access for WAView message capture.
    Android may require an extra confirmation for a sideloaded app.
