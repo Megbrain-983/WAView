@@ -5,7 +5,10 @@ import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
 import android.os.SystemClock;
+import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -29,6 +32,7 @@ final class GalleryProbe {
 
     static void run(Instrumentation instrumentation) throws Exception {
         Context context = instrumentation.getTargetContext();
+        AppAppearance.LIGHT.save(context);
         CaptureService.STORAGE.submit(() -> {
             seed(context);
             return null;
@@ -81,10 +85,51 @@ final class GalleryProbe {
             press(automation, "Media");
             await(() -> find(automation, "Videos") != null && find(automation, "Saved files") != null,
                     "Filters after changing tabs");
+            press(automation, "Settings");
+            verifyAppearance(instrumentation, automation, monitor.getLastActivity(), AppAppearance.LIGHT);
+            for (AppAppearance choice : new AppAppearance[]{AppAppearance.DARK, AppAppearance.AMOLED,
+                    AppAppearance.LIGHT}) {
+                Activity previous = monitor.getLastActivity();
+                AccessibilityNodeInfo theme = findPrefix(automation, "Theme ·");
+                require(theme != null, "Theme setting is missing");
+                press(automation, theme.getText().toString());
+                press(automation, choice.label);
+                await(() -> previous.isDestroyed() && monitor.getLastActivity() != previous
+                        && find(automation, "Theme · " + choice.label) != null, "Apply " + choice.label);
+                verifyAppearance(instrumentation, automation, monitor.getLastActivity(), choice);
+            }
+            press(automation, "Media");
+            await(() -> find(automation, "Videos") != null && find(automation, "Saved files") != null,
+                    "Filters after theme changes");
+            press(automation, "Home");
+            await(() -> find(automation, "1 matching conversation") != null, "Search after theme changes");
         } finally {
             Activity current = monitor.getLastActivity();
             instrumentation.removeMonitor(monitor);
             instrumentation.runOnMainSync(() -> (current == null ? activity : current).finish());
+        }
+    }
+
+    private static void verifyAppearance(Instrumentation instrumentation, UiAutomation automation,
+                                         Activity activity, AppAppearance theme) {
+        require(activity != null, "Theme activity missing");
+        instrumentation.runOnMainSync(() -> {
+            ViewGroup content = activity.findViewById(android.R.id.content);
+            ColorDrawable background = (ColorDrawable) content.getChildAt(0).getBackground();
+            require(background.getColor() == theme.background, "Incorrect " + theme.label + " surface");
+            TypedValue accent = new TypedValue();
+            require(activity.getTheme().resolveAttribute(android.R.attr.colorAccent, accent, true)
+                    && accent.data == theme.accent, "Incorrect native " + theme.label + " accent");
+            require(AppAppearance.selected(activity) == theme, "Theme preference was not saved");
+        });
+        int minimum = Math.round(48 * activity.getResources().getDisplayMetrics().density);
+        for (String label : new String[]{"Home", "Media", "Settings", "Theme · " + theme.label}) {
+            Rect bounds = new Rect();
+            AccessibilityNodeInfo node = findNode(automation.getRootInActiveWindow(), label, false, true);
+            require(node != null, "Missing control " + label);
+            node.getBoundsInScreen(bounds);
+            require(bounds.height() >= minimum, "Control shorter than 48dp " + label);
+            require(bounds.width() >= minimum, "Control narrower than 48dp " + label);
         }
     }
 
@@ -160,11 +205,19 @@ final class GalleryProbe {
     }
 
     private static AccessibilityNodeInfo findNode(AccessibilityNodeInfo node, String label, boolean prefix) {
+        return findNode(node, label, prefix, false);
+    }
+
+    private static AccessibilityNodeInfo findNode(AccessibilityNodeInfo node, String label,
+                                                   boolean prefix, boolean buttonOnly) {
         if (node == null) return null;
         CharSequence text = node.getText();
-        if (text != null && (prefix ? text.toString().startsWith(label) : label.contentEquals(text))) return node;
+        if ((!buttonOnly || "android.widget.Button".contentEquals(node.getClassName()))
+                && text != null && (prefix ? text.toString().startsWith(label) : label.contentEquals(text))) {
+            return node;
+        }
         for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo match = findNode(node.getChild(i), label, prefix);
+            AccessibilityNodeInfo match = findNode(node.getChild(i), label, prefix, buttonOnly);
             if (match != null) return match;
         }
         return null;

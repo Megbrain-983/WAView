@@ -4,5 +4,14 @@
         <item name="android:windowBackground">#F7F8F3</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <style name="CalmDarkTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#A7CF9E</item>
+        <item name="android:windowBackground">#151C18</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <style name="CalmAmoledTheme" parent="@style/CalmDarkTheme">
+        <item name="android:windowBackground">#000000</item>
     </style>
 </resources>

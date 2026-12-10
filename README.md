@@ -53,6 +53,8 @@ The app has explicit Export and Clear buttons.
 - In **Media**, filter by type and choose **Saved files** or **Unavailable**.
   The filters use the current state of the files, including missing or empty
   copies. Tap **Load more** for older results. Export includes all saved rows.
+- Choose **Light**, **Dark**, or **AMOLED** under **Settings → Appearance → Theme**.
+  WAView remembers your choice. AMOLED uses a black background.
 - The JSONL export is unencrypted text and includes media availability/type metadata; it does
   not bundle media files. Keep exports private and delete copies you no longer need.
 - Tap **Save media** on an attachment to copy the file WAView stored to Downloads or

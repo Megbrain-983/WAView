@@ -19,13 +19,12 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class CalmUi {
-    static final int BG = 0xfff7f8f3, WHITE = 0xffffffff, SAGE = 0xffe6eedc;
-    static final int ACCENT = 0xff527c48, INK = 0xff20352c, MUTED = 0xff66756b;
-    static final int LINE = 0xffdce4d8;
     private final Context context;
+    final AppAppearance palette;
 
     CalmUi(Context context) {
         this.context = context;
+        palette = AppAppearance.selected(context);
     }
 
     int dp(int value) {
@@ -41,7 +40,7 @@ final class CalmUi {
     }
 
     TextView heading(String value, int size) {
-        TextView view = text(value, size, INK);
+        TextView view = text(value, size, palette.text);
         view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         view.setAccessibilityHeading(true);
         return view;
@@ -65,7 +64,7 @@ final class CalmUi {
 
     View divider() {
         View line = new View(context);
-        line.setBackgroundColor(LINE);
+        line.setBackgroundColor(palette.divider);
         line.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(1)));
         return line;
     }
@@ -74,20 +73,20 @@ final class CalmUi {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
         shape.setCornerRadius(dp(radius));
-        if (border) shape.setStroke(dp(1), LINE);
+        if (border) shape.setStroke(dp(1), palette.divider);
         return shape;
     }
 
     Drawable tap(int color, int radius, boolean border) {
-        return new RippleDrawable(ColorStateList.valueOf(0x26527c48),
-                shape(color, radius, border), shape(WHITE, radius, false));
+        return new RippleDrawable(ColorStateList.valueOf((palette.accent & 0x00ffffff) | 0x26000000),
+                shape(color, radius, border), shape(palette.surface, radius, false));
     }
 
     Button button(String label, int surface) {
         Button button = new Button(context, null, android.R.attr.borderlessButtonStyle);
         button.setText(label);
         button.setTextSize(14);
-        button.setTextColor(INK);
+        button.setTextColor(palette.text);
         button.setAllCaps(false);
         button.setGravity(Gravity.CENTER);
         button.setMinimumHeight(dp(48));
@@ -103,10 +102,10 @@ final class CalmUi {
     ImageButton iconButton(String description, String icon) {
         ImageButton button = new ImageButton(context);
         button.setContentDescription(description);
-        button.setImageDrawable(glyph(icon, INK));
+        button.setImageDrawable(glyph(icon, palette.text));
         if ("Back".equals(icon)) button.getDrawable().setAutoMirrored(true);
         button.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        button.setBackground(tap(BG, 14, false));
+        button.setBackground(tap(palette.background, 14, false));
         pad(button, 0, 0, 0, 0);
         return button;
     }

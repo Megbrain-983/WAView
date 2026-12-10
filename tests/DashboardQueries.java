@@ -21,9 +21,36 @@ public final class DashboardQueries {
         check(SetupCheck.archiveStatus(true, true, true, true).contains("access lost"));
         check(SetupCheck.archiveStatus(true, true, false, false).contains("Preparing"));
         check(SetupCheck.archiveStatus(true, true, true, false).equals("Archive active"));
+        check(AppAppearance.fromSaved("missing") == AppAppearance.LIGHT);
+        check(AppAppearance.AMOLED.background == 0xff000000);
+        for (AppAppearance appearance : AppAppearance.values()) {
+            check(AppAppearance.fromSaved(appearance.name()) == appearance);
+            for (int surface : new int[]{appearance.background, appearance.surface, appearance.tint}) {
+                requireContrast(appearance.text, surface, 4.5);
+                requireContrast(appearance.muted, surface, 4.5);
+                requireContrast(appearance.accent, surface, 3);
+            }
+            requireContrast(appearance.danger, appearance.surface, 4.5);
+        }
     }
 
     private static void check(boolean condition) {
         if (!condition) throw new AssertionError("Incorrect setup status");
+    }
+
+    private static void requireContrast(int foreground, int background, double minimum) {
+        double a = luminance(foreground), b = luminance(background);
+        if ((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < minimum) {
+            throw new AssertionError("Theme contrast below " + minimum);
+        }
+    }
+
+    private static double luminance(int color) {
+        return 0.2126 * linear(color >> 16) + 0.7152 * linear(color >> 8) + 0.0722 * linear(color);
+    }
+
+    private static double linear(int component) {
+        double value = (component & 255) / 255.0;
+        return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
     }
 }

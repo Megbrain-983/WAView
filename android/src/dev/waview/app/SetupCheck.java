@@ -19,8 +19,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
-import static dev.waview.app.CalmUi.*;
-
 final class SetupCheck {
     private final MainActivity activity;
     private final CalmUi ui;
@@ -126,7 +124,7 @@ final class SetupCheck {
 
     private LinearLayout card(LinearLayout container, String title) {
         LinearLayout card = ui.column();
-        card.setBackground(ui.shape(WHITE, 16, true));
+        card.setBackground(ui.shape(ui.palette.surface, 16, true));
         ui.pad(card, 14, 12, 14, 12);
         card.addView(ui.heading(title, 17));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
@@ -136,14 +134,14 @@ final class SetupCheck {
     }
 
     private TextView detail(LinearLayout card, String value) {
-        TextView text = ui.text(value, 14, MUTED);
+        TextView text = ui.text(value, 14, ui.palette.muted);
         ui.pad(text, 0, 4, 0, 4);
         card.addView(text);
         return text;
     }
 
     private Button button(LinearLayout card, String label, Runnable action) {
-        Button button = ui.button(label, SAGE);
+        Button button = ui.button(label, ui.palette.tint);
         button.setOnClickListener(v -> action.run());
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = ui.dp(5);

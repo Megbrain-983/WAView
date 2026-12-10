@@ -18,8 +18,6 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-import static dev.waview.app.CalmUi.*;
-
 final class AttachmentCards {
     private static final ThreadPoolExecutor DECODER = new ThreadPoolExecutor(2, 2, 0,
             TimeUnit.SECONDS, new LinkedBlockingQueue<>());
@@ -85,32 +83,32 @@ final class AttachmentCards {
             ui.pad(this, 0, 0, 0, 8);
             LinearLayout content = ui.column();
             ui.pad(content, 14, 12, 14, 12);
-            content.setBackground(ui.shape(WHITE, 16, true));
+            content.setBackground(ui.shape(ui.palette.surface, 16, true));
             title = ui.heading("", 15);
             content.addView(title);
-            body = ui.text("", 15, INK);
+            body = ui.text("", 15, ui.palette.text);
             body.setTextIsSelectable(true);
             ui.pad(body, 0, 4, 0, 4);
             content.addView(body);
-            stamp = ui.text("", 12, MUTED);
+            stamp = ui.text("", 12, ui.palette.muted);
             content.addView(stamp);
             image = new ImageView(activity);
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            image.setBackground(ui.shape(SAGE, 12, false));
+            image.setBackground(ui.shape(ui.palette.tint, 12, false));
             image.setClipToOutline(true);
             image.setContentDescription("Saved photo");
             LayoutParams picture = new LayoutParams(-1, ui.dp(168));
             picture.topMargin = ui.dp(8);
             content.addView(image, picture);
-            state = ui.text("", 13, MUTED);
+            state = ui.text("", 13, ui.palette.muted);
             ui.pad(state, 0, 7, 0, 4);
             content.addView(state);
             LinearLayout actions = ui.row();
-            open = ui.button("View photo", SAGE);
+            open = ui.button("View photo", ui.palette.tint);
             LayoutParams openSpace = new LayoutParams(0, -2, 1);
             openSpace.setMarginEnd(ui.dp(8));
             actions.addView(open, openSpace);
-            save = ui.button("Save media", SAGE);
+            save = ui.button("Save media", ui.palette.tint);
             actions.addView(save, new LayoutParams(0, -2, 1));
             content.addView(actions);
             addView(content);

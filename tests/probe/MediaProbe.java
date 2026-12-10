@@ -41,7 +41,7 @@ public final class MediaProbe extends Instrumentation {
                 MediaRecoveryProbe.verifyRestart(getTargetContext());
                 GalleryProbe.run(this);
                 result.putString("stream", "Media probe restart passed. Recovery preserved referenced files, "
-                        + "removed orphans and retried a blocked clear. Gallery filters, summaries and recreation passed.\n");
+                        + "removed orphans and retried a blocked clear. Gallery filters, summaries, themes and recreation passed.\n");
                 finish(Activity.RESULT_OK, result);
                 return;
             }

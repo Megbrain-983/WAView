@@ -17,7 +17,6 @@ import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.Toast;
@@ -49,6 +48,8 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        AppAppearance appearance = AppAppearance.selected(this);
+        appearance.apply(this);
         super.onCreate(savedInstanceState);
         if (savedInstanceState != null) {
             pendingMediaPath = savedInstanceState.getString("pending_media_path");
@@ -61,7 +62,7 @@ public final class MainActivity extends Activity {
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         LinearLayout root = new CalmUi(this).column();
         root.setFocusableInTouchMode(true);
-        root.setBackgroundColor(CalmUi.BG);
+        root.setBackgroundColor(appearance.background);
         dashboard = new Dashboard(this, root, savedInstanceState);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -73,13 +74,7 @@ public final class MainActivity extends Activity {
         setContentView(root);
         root.requestFocus();
         // The content view must exist before asking for its insets controller.
-        root.post(() -> {
-            WindowInsetsController bars = root.getWindowInsetsController();
-            int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            if (bars != null) bars.setSystemBarsAppearance(lightBars, lightBars);
-            root.requestApplyInsets();
-        });
+        root.post(() -> appearance.applySystemBars(root));
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
@@ -125,6 +120,23 @@ public final class MainActivity extends Activity {
 
     void notificationAccess() {
         startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+    }
+
+    void chooseAppearance() {
+        AppAppearance current = AppAppearance.selected(this);
+        AppAppearance[] choices = AppAppearance.values();
+        CharSequence[] labels = new CharSequence[choices.length];
+        for (int index = 0; index < choices.length; index++) labels[index] = choices[index].label;
+        new AlertDialog.Builder(this)
+                .setTitle("Theme")
+                .setSingleChoiceItems(labels, current.ordinal(), (dialog, index) -> {
+                    dialog.dismiss();
+                    if (choices[index] == current) return;
+                    choices[index].save(this);
+                    recreate();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     void updateCaptureStatus() {

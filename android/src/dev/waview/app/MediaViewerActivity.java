@@ -14,7 +14,6 @@ import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -29,8 +28,6 @@ import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-
-import static dev.waview.app.CalmUi.*;
 
 public final class MediaViewerActivity extends Activity {
     static final int OTHER = 0, PHOTO = 1, VIDEO = 2;
@@ -68,6 +65,7 @@ public final class MediaViewerActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle state) {
+        AppAppearance.selected(this).apply(this);
         super.onCreate(state);
         String attachmentPath = getIntent().getStringExtra("attachment_path");
         mime = getIntent().getStringExtra("attachment_mime");
@@ -84,7 +82,7 @@ public final class MediaViewerActivity extends Activity {
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarContrastEnforced(false);
         LinearLayout root = ui.column();
-        root.setBackgroundColor(BG);
+        root.setBackgroundColor(ui.palette.background);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
@@ -103,8 +101,8 @@ public final class MediaViewerActivity extends Activity {
         root.addView(ui.divider());
 
         stage = new FrameLayout(this);
-        stage.setBackgroundColor(SAGE);
-        message = ui.text("Opening saved media…", 15, INK);
+        stage.setBackgroundColor(ui.palette.tint);
+        message = ui.text("Opening saved media…", 15, ui.palette.text);
         message.setGravity(Gravity.CENTER);
         ui.pad(message, 12, 10, 12, 10);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -118,19 +116,13 @@ public final class MediaViewerActivity extends Activity {
         root.addView(ui.divider());
         LinearLayout actions = ui.column();
         ui.pad(actions, 12, 6, 12, 6);
-        save = ui.button("Save media", SAGE);
+        save = ui.button("Save media", ui.palette.tint);
         save.setEnabled(false);
         save.setOnClickListener(view -> chooseDestination());
         actions.addView(save, new LinearLayout.LayoutParams(-1, -2));
         root.addView(actions);
         setContentView(root);
-        root.post(() -> {
-            WindowInsetsController bars = root.getWindowInsetsController();
-            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            if (bars != null) bars.setSystemBarsAppearance(mask, mask);
-            root.requestApplyInsets();
-        });
+        root.post(() -> ui.palette.applySystemBars(root));
     }
 
     static File localAttachment(File store, String name) throws IOException {
@@ -232,7 +224,7 @@ public final class MediaViewerActivity extends Activity {
         video.setContentDescription("Saved video");
         stage.addView(video, 0, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         LinearLayout transport = ui.row();
-        play = ui.button("Play", SAGE);
+        play = ui.button("Play", ui.palette.tint);
         play.setEnabled(false);
         play.setOnClickListener(view -> togglePlayback());
         transport.addView(play, new LinearLayout.LayoutParams(-2, -2));
@@ -242,7 +234,7 @@ public final class MediaViewerActivity extends Activity {
         seek.setEnabled(false);
         transport.addView(seek, new LinearLayout.LayoutParams(0, -2, 1));
         controls.addView(transport);
-        clock = ui.text("", 13, MUTED);
+        clock = ui.text("", 13, ui.palette.muted);
         ui.pad(clock, 0, 0, 0, 4);
         controls.addView(clock);
         controls.setVisibility(View.VISIBLE);

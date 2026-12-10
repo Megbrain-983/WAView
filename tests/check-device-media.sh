@@ -11,7 +11,8 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/classes" "$work/dex"
 javac -source 8 -target 8 -Xlint:-options -cp "$platform" -d "$work/classes" \
     android/src/dev/waview/app/*.java tests/probe/*.java
-"$tools_dir/aapt2" link -I "$platform" --manifest tests/probe/AndroidManifest.xml \
+"$tools_dir/aapt2" compile --dir android/res -o "$work/resources.zip"
+"$tools_dir/aapt2" link -I "$platform" --manifest tests/probe/AndroidManifest.xml "$work/resources.zip" \
     -o "$work/unsigned.apk"
 (cd "$work/classes" && zip -q -r "$work/classes.jar" .)
 "$tools_dir/d8" --lib "$platform" --min-api 30 --output "$work/dex" "$work/classes.jar"

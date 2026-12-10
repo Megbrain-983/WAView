@@ -40,7 +40,7 @@ final class MediaFilters {
     }
 
     private Button addButton(CalmUi ui) {
-        Button button = ui.button("", CalmUi.SAGE);
+        Button button = ui.button("", ui.palette.tint);
         button.setMinimumWidth(0);
         button.setMinWidth(0);
         view.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
