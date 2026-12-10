@@ -172,6 +172,8 @@ final class MediaArchive {
             if (!current.getAsBoolean()) return;
             ContentResolver resolver = context.getContentResolver();
             if (!hasReadGrant(resolver, tree)) throw new SecurityException();
+            CaptureService.STORAGE.submit(() -> MessageStore.get(context).recoverMedia(false)).get();
+            if (!current.getAsBoolean()) return;
             List<Entry> entries = listMedia(resolver, tree);
             if (baseline) {
                 Set<String> keys = new HashSet<>();
@@ -287,7 +289,7 @@ final class MediaArchive {
         Set<String> archived = store.archivedKeys();
         Set<String> known = store.archiveBaselineKeys();
         known.addAll(archived);
-        long remaining = QUOTA - bytesUsed(store.archiveDir, archived);
+        long remaining = QUOTA - bytesUsed(store.archiveDir);
         int tooLarge = 0;
         int failed = 0;
         boolean quotaReached = false;
@@ -403,6 +405,7 @@ final class MediaArchive {
         File dir = store.archiveDir;
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Archive folder unavailable");
         File target = new File(dir, key.substring("archive:".length()) + ".bin");
+        if (target.isFile() && target.length() > 0) throw new IOException("Archive file already exists");
         if (!staged.renameTo(target)) throw new IOException("Could not move archived file");
         if (!current.getAsBoolean() || !hasReadGrant(context.getContentResolver(), tree)) {
             target.delete();
@@ -420,18 +423,13 @@ final class MediaArchive {
         return true;
     }
 
-    private static long bytesUsed(File directory, Set<String> archived) throws IOException {
+    private static long bytesUsed(File directory) throws IOException {
         if (!directory.exists()) return 0;
         File[] files = directory.listFiles();
         if (files == null) throw new IOException("Archive folder unavailable");
         long total = 0;
         for (File file : files) {
-            String name = file.getName();
-            if (name.endsWith(".bin")) {
-                String key = "archive:" + name.substring(0, name.length() - 4);
-                if (!archived.contains(key) && file.delete()) continue;
-            }
-            total += file.length();
+            if (file.isFile()) total += file.length();
         }
         return total;
     }

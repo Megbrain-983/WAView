@@ -7,6 +7,7 @@ import android.provider.DocumentsContract;
 import android.webkit.MimeTypeMap;
 import android.widget.Toast;
 
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -26,10 +27,14 @@ final class MediaExport {
 
     static void save(Activity activity, String path, Uri destination) {
         CaptureService.STORAGE.execute(() -> {
-            try (FileInputStream input = new FileInputStream(path);
-                 OutputStream output = activity.getContentResolver().openOutputStream(destination, "wt")) {
-                if (output == null || ChatImport.copy(input, output, MediaArchive.FILE_LIMIT) == 0) {
-                    throw new IOException("No attachment data could be saved");
+            try {
+                File source = MediaViewerActivity.localAttachment(activity.getFilesDir(), path);
+                if (source == null) throw new IOException("Attachment unavailable");
+                try (FileInputStream input = new FileInputStream(source);
+                     OutputStream output = activity.getContentResolver().openOutputStream(destination, "wt")) {
+                    if (output == null || ChatImport.copy(input, output, MediaArchive.FILE_LIMIT) == 0) {
+                        throw new IOException("No attachment data could be saved");
+                    }
                 }
             } catch (IOException | RuntimeException failure) {
                 try {

@@ -105,6 +105,7 @@ public final class MainActivity extends Activity {
         } else {
             registerReceiver(changed, filter);
         }
+        CaptureService.STORAGE.execute(() -> MessageStore.get(this).recoverMedia(false));
         dashboard.start();
         checkArchive();
     }
@@ -134,6 +135,7 @@ public final class MainActivity extends Activity {
     }
 
     void refreshDashboard() {
+        CaptureService.STORAGE.execute(() -> MessageStore.get(this).recoverMedia(true));
         dashboard.refresh();
         checkArchive();
     }
@@ -175,7 +177,7 @@ public final class MainActivity extends Activity {
                         } catch (RuntimeException failure) {
                             runOnUiThread(() -> {
                                 dashboard.cleared();
-                                toast("Could not clear all saved data");
+                                toast("Could not clear all saved data. Try Clear data again.");
                             });
                         }
                     });
@@ -299,7 +301,9 @@ public final class MainActivity extends Activity {
                 try {
                     ChatImport.Result imported = ChatImport.read(this, uri);
                     runOnUiThread(() -> {
-                        String message = imported.messages == 0 ? "This ZIP was already imported"
+                        String message = imported.restoredMedia > 0
+                                ? "Restored " + imported.restoredMedia + " attachments"
+                                : imported.messages == 0 ? "This ZIP was already imported"
                                 : "Imported " + imported.messages + " messages";
                         if (imported.missingMedia > 0) {
                             message += " · " + imported.missingMedia + " attachments missing";

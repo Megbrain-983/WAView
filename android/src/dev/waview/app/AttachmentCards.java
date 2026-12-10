@@ -153,7 +153,9 @@ final class AttachmentCards {
             save.setVisibility(path == null ? GONE : VISIBLE);
             save.setOnClickListener(path == null ? null : view -> activity.chooseMediaDestination(preview));
             state.setVisibility(path != null || mime != null ? VISIBLE : GONE);
-            state.setText(path == null ? "Attachment unavailable" : CaptureService.mediaLabel(mime) + " saved");
+            state.setText(path == null ? MediaFiles.unavailableLabel(preview.mediaState)
+                    : kind == MediaViewerActivity.OTHER ? CaptureService.mediaLabel(mime) + " saved · no built-in viewer"
+                    : CaptureService.mediaLabel(mime) + " saved");
             if (path == null || mime == null || !mime.startsWith("image/")) return;
 
             Bitmap cached = thumbnails.get(path);
@@ -174,7 +176,7 @@ final class AttachmentCards {
 
         private void show(Bitmap bitmap) {
             if (bitmap == null) {
-                state.setText("Photo saved · thumbnail unavailable");
+                state.setText("Photo preview unavailable · open for details");
                 return;
             }
             image.setImageBitmap(bitmap);

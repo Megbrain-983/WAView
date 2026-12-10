@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.ImageDecoder;
 import android.graphics.Insets;
+import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -95,7 +96,8 @@ public final class MediaViewerActivity extends Activity {
         View back = ui.iconButton("Back", "Back");
         back.setOnClickListener(view -> finish());
         bar.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
-        TextView title = ui.heading(kind(mime) == VIDEO ? "Saved video" : "Saved photo", 19);
+        TextView title = ui.heading(kind(mime) == VIDEO ? "Saved video"
+                : kind(mime) == PHOTO ? "Saved photo" : "Saved attachment", 19);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(bar);
         root.addView(ui.divider());
@@ -132,12 +134,8 @@ public final class MediaViewerActivity extends Activity {
     }
 
     static File localAttachment(File store, String name) throws IOException {
-        if (name == null || name.isEmpty()) return null;
-        File file = new File(name).getCanonicalFile();
-        File parent = file.getParentFile();
-        if (!new File(store, "media").getCanonicalFile().equals(parent)
-                && !new File(store, "archive").getCanonicalFile().equals(parent)) return null;
-        return MessageStore.mediaExists(file.getPath()) ? file : null;
+        File file = MediaFiles.ownedAttachment(store, name);
+        return file != null && MessageStore.mediaExists(file.getPath()) ? file : null;
     }
 
     static int[] imageSize(int width, int height) {
@@ -150,12 +148,13 @@ public final class MediaViewerActivity extends Activity {
     private void loadMedia(String attachmentPath) {
         File file;
         try {
-            file = localAttachment(getFilesDir(), attachmentPath);
+            file = MediaFiles.ownedAttachment(getFilesDir(), attachmentPath);
         } catch (IOException | RuntimeException failure) {
             file = null;
         }
-        if (file == null) {
-            deliver(() -> message.setText("Attachment unavailable"));
+        MediaFiles.State state = MediaFiles.state(file == null ? null : file.getPath(), mime);
+        if (state != MediaFiles.State.SAVED) {
+            deliver(() -> message.setText(MediaFiles.unavailableLabel(state)));
             return;
         }
         String loadedPath = file.getAbsolutePath();
@@ -167,21 +166,23 @@ public final class MediaViewerActivity extends Activity {
             });
         } else if (kind(mime) == PHOTO) {
             android.graphics.Bitmap bitmap = null;
+            String problem = photoFailure(0);
             try {
                 bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), (decoder, info, source) -> {
                     int[] size = imageSize(info.getSize().getWidth(), info.getSize().getHeight());
                     decoder.setTargetSize(size[0], size[1]);
                     decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
                 });
-            } catch (IOException | RuntimeException failure) {
-                // The attachment can still be exported byte for byte.
-            }
+            } catch (ImageDecoder.DecodeException failure) {
+                problem = photoFailure(failure.getError());
+            } catch (IOException | RuntimeException failure) {}
             android.graphics.Bitmap result = bitmap;
+            String errorText = problem;
             deliver(() -> {
                 path = loadedPath;
                 save.setEnabled(true);
                 if (result == null) {
-                    message.setText("This photo could not be displayed. You can still save it.");
+                    message.setText(errorText);
                     return;
                 }
                 ImageView photo = new ImageView(this);
@@ -192,8 +193,32 @@ public final class MediaViewerActivity extends Activity {
                 message.setVisibility(View.GONE);
             });
         } else {
-            deliver(() -> message.setText("This attachment type has no viewer"));
+            deliver(() -> {
+                path = loadedPath;
+                save.setEnabled(true);
+                message.setText("This attachment type has no built-in viewer. You can still save it.");
+            });
         }
+    }
+
+    static String photoFailure(int reason) {
+        if (reason == ImageDecoder.DecodeException.SOURCE_INCOMPLETE) {
+            return "This photo is incomplete. You can still save the stored file.";
+        }
+        if (reason == ImageDecoder.DecodeException.SOURCE_MALFORMED_DATA) {
+            return "This photo is damaged. You can still save the stored file.";
+        }
+        return "This photo could not be decoded. You can still save the stored file.";
+    }
+
+    private static String videoFailure(int reason) {
+        if (reason == MediaPlayer.MEDIA_ERROR_MALFORMED) {
+            return "This video is damaged. You can still save the stored file.";
+        }
+        if (reason == MediaPlayer.MEDIA_ERROR_UNSUPPORTED) {
+            return "This video format is unsupported on this device. You can still save it.";
+        }
+        return "This video could not be played. You can still save the stored file.";
     }
 
     private void deliver(Runnable action) {
@@ -256,7 +281,7 @@ public final class MediaViewerActivity extends Activity {
             prepared = false;
             main.removeCallbacks(progress);
             controls.setVisibility(View.GONE);
-            message.setText("This video could not be played. You can still save it.");
+            message.setText(videoFailure(extra));
             message.setVisibility(View.VISIBLE);
             return true;
         });
@@ -264,7 +289,7 @@ public final class MediaViewerActivity extends Activity {
             video.setVideoPath(path);
         } catch (RuntimeException failure) {
             controls.setVisibility(View.GONE);
-            message.setText("This video could not be played. You can still save it.");
+            message.setText(videoFailure(0));
         }
     }
 

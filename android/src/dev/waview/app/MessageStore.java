@@ -7,7 +7,9 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -29,6 +31,8 @@ final class MessageStore extends SQLiteOpenHelper {
     private static MessageStore instance;
     private final File mediaDir;
     final File archiveDir;
+    private final File cacheDir;
+    private boolean recovered;
 
     static synchronized MessageStore get(Context context) {
         if (instance == null) {
@@ -41,6 +45,7 @@ final class MessageStore extends SQLiteOpenHelper {
         super(context, NAME, null, 3);
         mediaDir = new File(context.getFilesDir(), "media");
         archiveDir = new File(context.getFilesDir(), "archive");
+        cacheDir = context.getCacheDir();
     }
 
     @Override
@@ -89,7 +94,14 @@ final class MessageStore extends SQLiteOpenHelper {
     }
 
     Set<String> archivedKeys() {
-        return keys("SELECT notification_key FROM previews WHERE source='archive'");
+        Set<String> result = new HashSet<>();
+        try (Cursor rows = getReadableDatabase().rawQuery(
+                "SELECT notification_key,media_path FROM previews WHERE source='archive'", null)) {
+            while (rows.moveToNext()) {
+                if (mediaExists(rows.getString(1))) result.add(rows.getString(0));
+            }
+        }
+        return result;
     }
 
     private Set<String> keys(String sql) {
@@ -101,7 +113,11 @@ final class MessageStore extends SQLiteOpenHelper {
     }
 
     void saveArchive(Preview preview) {
-        getWritableDatabase().insertOrThrow("previews", null, values(preview));
+        SQLiteDatabase db = getWritableDatabase();
+        if (db.update("previews", mediaValues(preview), "source='archive' AND notification_key=?",
+                new String[]{preview.notificationKey}) == 0) {
+            db.insertOrThrow("previews", null, values(preview));
+        }
     }
 
     static final class Preview {
@@ -115,6 +131,7 @@ final class MessageStore extends SQLiteOpenHelper {
         final String mediaPath;
         final String mediaMime;
         final String source;
+        final MediaFiles.State mediaState;
 
         Preview(String notificationKey, String packageName, String chat, String sender,
                 String body, long messageTime, long capturedAt) {
@@ -125,6 +142,14 @@ final class MessageStore extends SQLiteOpenHelper {
         Preview(String notificationKey, String packageName, String chat, String sender,
                 String body, long messageTime, long capturedAt, String mediaPath,
                 String mediaMime, String source) {
+            this(notificationKey, packageName, chat, sender, body, messageTime, capturedAt, mediaPath,
+                    mediaMime, source, mediaPath != null ? MediaFiles.State.SAVED
+                            : mediaMime == null ? MediaFiles.State.NONE : MediaFiles.State.UNAVAILABLE);
+        }
+
+        private Preview(String notificationKey, String packageName, String chat, String sender, String body,
+                        long messageTime, long capturedAt, String mediaPath, String mediaMime, String source,
+                        MediaFiles.State mediaState) {
             this.notificationKey = notificationKey;
             this.packageName = packageName;
             this.chat = chat;
@@ -135,6 +160,7 @@ final class MessageStore extends SQLiteOpenHelper {
             this.mediaPath = mediaPath;
             this.mediaMime = mediaMime;
             this.source = source;
+            this.mediaState = mediaState;
         }
 
         Preview withMedia(String path, String mime) {
@@ -279,13 +305,31 @@ final class MessageStore extends SQLiteOpenHelper {
     }
 
     static boolean mediaExists(String path) {
-        if (path == null) return false;
-        File file = new File(path);
-        return file.isFile() && file.length() > 0;
+        return MediaFiles.state(path, null) == MediaFiles.State.SAVED;
     }
 
     boolean hasImport(String firstMessageKey) {
         return exists("notification_key=? AND source='import'", new String[]{firstMessageKey});
+    }
+
+    Set<String> damagedImportRows(String key) {
+        Set<String> result = new HashSet<>();
+        try (Cursor rows = getReadableDatabase().rawQuery(
+                "SELECT notification_key,media_path FROM previews WHERE source='import'"
+                        + " AND notification_key>=? AND notification_key<? AND media_path IS NOT NULL",
+                new String[]{key + ":", key + ";"})) {
+            while (rows.moveToNext()) {
+                if (!mediaExists(rows.getString(1))) result.add(rows.getString(0));
+            }
+        }
+        return result;
+    }
+
+    private static ContentValues mediaValues(Preview message) {
+        ContentValues media = new ContentValues();
+        media.put("media_path", message.mediaPath);
+        media.put("media_mime", message.mediaMime);
+        return media;
     }
 
     private boolean exists(String selection, String[] args) {
@@ -309,10 +353,7 @@ final class MessageStore extends SQLiteOpenHelper {
                     if (hasSavedMedia(db, message)) {
                         new File(message.mediaPath).delete();
                     } else {
-                        ContentValues media = new ContentValues();
-                        media.put("media_path", message.mediaPath);
-                        media.put("media_mime", message.mediaMime);
-                        if (db.update("previews", media, MESSAGE, identity(message)) > 0) {
+                        if (db.update("previews", mediaValues(message), MESSAGE, identity(message)) > 0) {
                             changed = true;
                             CaptureService.diagnostic("database attached media to existing row");
                         } else {
@@ -353,7 +394,8 @@ final class MessageStore extends SQLiteOpenHelper {
             while ((fileLimit == 0 || result.size() < fileLimit) && cursor.moveToNext()) {
                 String path = cursor.getString(7);
                 String mime = cursor.getString(8);
-                if (path != null && !mediaExists(path)) {
+                MediaFiles.State mediaState = MediaFiles.state(path, mime);
+                if (path != null && mediaState != MediaFiles.State.SAVED) {
                     CaptureService.diagnostic("database attachment file unavailable");
                     path = null;
                     if (mime == null) mime = "application/octet-stream";
@@ -361,7 +403,7 @@ final class MessageStore extends SQLiteOpenHelper {
                 if (fileLimit > 0 && path == null) continue;
                 result.add(new Preview(cursor.getString(0), cursor.getString(1),
                         cursor.getString(2), cursor.getString(3), cursor.getString(4),
-                        cursor.getLong(5), cursor.getLong(6), path, mime, cursor.getString(9)));
+                        cursor.getLong(5), cursor.getLong(6), path, mime, cursor.getString(9), mediaState));
             }
         }
         return result;
@@ -391,12 +433,39 @@ final class MessageStore extends SQLiteOpenHelper {
         return cleared;
     }
 
-    void saveImported(List<Preview> messages) {
+    // Run on the storage executor, serialized with import and final media publication.
+    void recoverMedia(boolean refresh) {
+        if (recovered && !refresh) return;
+        recovered = false;
+        try {
+            Set<File> referenced = new HashSet<>();
+            try (Cursor rows = getReadableDatabase().rawQuery(
+                    "SELECT DISTINCT media_path FROM previews WHERE media_path IS NOT NULL", null)) {
+                while (rows.moveToNext()) referenced.add(new File(rows.getString(0)).getCanonicalFile());
+            }
+            recovered = MediaFiles.removeOrphans(mediaDir, MediaFiles.MEDIA, referenced)
+                    & MediaFiles.removeOrphans(archiveDir, MediaFiles.ARCHIVE, referenced)
+                    & MediaFiles.removeOrphans(cacheDir, MediaFiles.IMPORT_TEMP, Collections.emptySet());
+        } catch (IOException | RuntimeException failure) {
+            // An unreadable reference must not cause a file to be discarded.
+        }
+        if (!recovered) CaptureService.diagnostic("media recovery incomplete");
+    }
+
+    void saveImported(List<Preview> messages, boolean repair) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
             for (Preview message : messages) {
-                db.insertOrThrow("previews", null, values(message));
+                if (repair) {
+                    if (db.update("previews", mediaValues(message),
+                            "source='import' AND notification_key=? AND sender=? AND body=?",
+                            new String[]{message.notificationKey, message.sender, message.body}) == 0) {
+                        throw new IllegalStateException("Import row disappeared during repair");
+                    }
+                } else {
+                    db.insertOrThrow("previews", null, values(message));
+                }
             }
             db.setTransactionSuccessful();
         } finally {

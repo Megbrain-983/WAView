@@ -52,3 +52,28 @@ continue.
 The probe simulates grant loss and delivery. Actual WhatsApp and WhatsApp
 Business listener grants, the Android folder picker, physical-device reboot,
 and OS-driven job stops still need manual verification.
+
+## Stage 1C recovery
+
+Startup and Refresh reconcile the private media and archive directories on the
+serialized storage executor. Recovery checks every database file reference,
+preserves shared files and unknown filenames, and removes recognized WAView
+orphans and abandoned import ZIPs. The notification and archive workers own
+their separate staging directories. Cleanup does not edit history rows.
+
+The gallery distinguishes an unavailable attachment, a missing saved file,
+and an empty saved file. The viewer reports incomplete or malformed photos
+when Android identifies them, and gives a separate unsupported-video message
+when the platform reports that condition. Existing file bytes remain
+exportable when the viewer cannot decode them.
+
+Reimporting the identical ZIP can repair missing or empty copies while
+preserving original messages and their timestamps. A repair matches the
+original rows and rolls back as a batch on failure. The archive can retry
+a missing or empty saved file when the same source document is still eligible.
+
+The synthetic Moto G84 probe exercises failed ZIP publication, retry with a
+shared attachment, archive row repair, startup orphan cleanup, and retrying
+Clear data after a file deletion failure. All destructive cases run inside
+the isolated probe package. Device codec behavior on real media and live
+folder-provider retries still need manual verification.

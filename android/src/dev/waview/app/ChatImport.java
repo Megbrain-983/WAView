@@ -19,11 +19,13 @@ import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -51,16 +53,20 @@ final class ChatImport {
     static final class Result {
         final int messages;
         final int missingMedia;
+        final int restoredMedia;
 
-        Result(int messages, int missingMedia) {
+        Result(int messages, int missingMedia, int restoredMedia) {
             this.messages = messages;
             this.missingMedia = missingMedia;
+            this.restoredMedia = restoredMedia;
         }
     }
 
     private ChatImport() {}
 
     static Result read(Context context, Uri uri) throws Exception {
+        MessageStore store = MessageStore.get(context);
+        store.recoverMedia(false);
         File archive = File.createTempFile("chat-", ".zip", context.getCacheDir());
         List<File> created = new ArrayList<>();
         boolean saved = false;
@@ -77,8 +83,9 @@ final class ChatImport {
                 key.append(Character.forDigit((value & 0xff) >>> 4, 16));
                 key.append(Character.forDigit(value & 0xf, 16));
             }
-            MessageStore store = MessageStore.get(context);
-            if (store.hasImport(key + ":0")) return new Result(0, 0);
+            boolean repair = store.hasImport(key + ":0");
+            Set<String> damaged = repair ? store.damagedImportRows(key.toString()) : Collections.emptySet();
+            if (repair && damaged.isEmpty()) return new Result(0, 0, 0);
 
             List<MessageStore.Preview> rows = new ArrayList<>();
             int missing = 0;
@@ -94,7 +101,10 @@ final class ChatImport {
                 File mediaDir = new File(context.getFilesDir(), "media");
                 String chat = displayName(context, uri);
                 long importedAt = System.currentTimeMillis();
-                for (Parsed item : parsed) {
+                for (int index = 0; index < parsed.size(); index++) {
+                    Parsed item = parsed.get(index);
+                    String rowKey = key + ":" + index;
+                    if (repair && !damaged.contains(rowKey)) continue;
                     String body = item.body.toString();
                     int newline = body.indexOf('\n');
                     String firstLine = clean(newline < 0 ? body : body.substring(0, newline)).trim();
@@ -124,15 +134,18 @@ final class ChatImport {
                         if (mime == null) mime = "application/octet-stream";
                     } else if (explicit) {
                         missing++;
+                        mime = "application/octet-stream";
                     }
-                    rows.add(new MessageStore.Preview(key + ":" + rows.size(), "import", chat,
+                    if (repair && file == null) throw new IOException("Could not restore an imported attachment");
+                    rows.add(new MessageStore.Preview(rowKey, "import", chat,
                             item.sender, body, item.time, importedAt,
                             file == null ? null : file.getAbsolutePath(), mime, "import"));
                 }
             }
-            store.saveImported(rows);
+            if (repair && rows.size() != damaged.size()) throw new IOException("Could not match the original import");
+            store.saveImported(rows, repair);
             saved = true;
-            return new Result(rows.size(), missing);
+            return new Result(repair ? 0 : rows.size(), missing, repair ? rows.size() : 0);
         } finally {
             archive.delete();
             if (!saved) {

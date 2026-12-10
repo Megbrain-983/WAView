@@ -47,7 +47,10 @@ final class NotificationCapture {
                                  BooleanSupplier current, long queuedAt) {
         long startedAt = MediaDiagnostics.now();
         try {
-            if (current.getAsBoolean() && MessageStore.get(context).save(previews)) signal(context);
+            if (!current.getAsBoolean()) return;
+            MessageStore store = MessageStore.get(context);
+            store.recoverMedia(false);
+            if (current.getAsBoolean() && store.save(previews)) signal(context);
         } catch (RuntimeException failure) {
             MediaDiagnostics.report(NOTIFICATION, STORAGE_ERROR, queuedAt, startedAt);
         }

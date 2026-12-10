@@ -22,6 +22,10 @@ public final class ProbeProvider extends ContentProvider {
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode)
             throws FileNotFoundException {
         String fixture = uri.getLastPathSegment();
+        if ("import.zip".equals(fixture)) {
+            return ParcelFileDescriptor.open(new File(getContext().getCacheDir(), fixture),
+                    ParcelFileDescriptor.MODE_READ_ONLY);
+        }
         if ("denied".equals(fixture)) throw new SecurityException("Synthetic denial");
         if ("missing".equals(fixture) || ("temporary".equals(fixture) && expired)) {
             throw new FileNotFoundException("Synthetic unavailable attachment");

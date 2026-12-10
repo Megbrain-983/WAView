@@ -38,7 +38,9 @@ public final class MediaProbe extends Instrumentation {
             require("dev.waview.probe".equals(getTargetContext().getPackageName()), "Isolated probe required");
             if (restart) {
                 checkRestart();
-                result.putString("stream", "Media probe restart passed.\n");
+                MediaRecoveryProbe.verifyRestart(getTargetContext());
+                result.putString("stream", "Media probe restart passed. Recovery preserved referenced files, "
+                        + "removed orphans and retried a blocked clear.\n");
                 finish(Activity.RESULT_OK, result);
                 return;
             }
@@ -53,9 +55,11 @@ public final class MediaProbe extends Instrumentation {
             require(text.mediaPath == null && "Synthetic preview".equals(text.body), "Omitted URI");
             checkQueuedBurst();
             checkCancellation();
+            MediaRecoveryProbe.prepare(getTargetContext());
             Files.write(new File(stagingDir(), "interrupted.part").toPath(), new byte[]{1});
             result.putString("stream", "Media probe passed: readable bytes, omitted URI, provider denial, "
-                    + "missing file, empty stream, bounded burst, replay and cancellation.\n");
+                    + "missing file, empty stream, bounded burst, replay, cancellation, ZIP rollback and repair, "
+                    + "and archive row repair.\n");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
             result.putString("stream", "Media probe failed: " + failure + "\n");
