@@ -17,6 +17,7 @@ import android.widget.EditText;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -116,6 +117,21 @@ final class GalleryProbe {
                     "Filters after theme changes");
             press(automation, "Home");
             await(() -> find(automation, "1 matching conversation") != null, "Search after theme changes");
+            press(automation, "Settings");
+            Activity settings = monitor.getLastActivity();
+            instrumentation.runOnMainSync(() -> findView(settings.getWindow().getDecorView(), ScrollView.class)
+                    .fullScroll(View.FOCUS_DOWN));
+            await(() -> findPrefix(automation, "125 saved previews") != null, "Settings storage breakdown");
+            press(automation, "Storage retention · Keep forever");
+            press(automation, "Keep for 30 days");
+            await(() -> {
+                AccessibilityNodeInfo detail = findPrefix(automation, "WAView will remove items saved before");
+                return detail != null && detail.getText().toString().contains("125 saved previews");
+            }, "Retention preview shows the affected rows");
+            press(automation, find(automation, "Cancel") != null ? "Cancel" : "CANCEL");
+            await(() -> find(automation, "Storage retention · Keep forever") != null, "Cancelled retention choice");
+            require(StorageRetention.days(context) == 0 && MessageStore.get(context).find("", 0).size() == 125,
+                    "Cancel changed policy or history");
         } finally {
             Activity current = monitor.getLastActivity();
             instrumentation.removeMonitor(monitor);

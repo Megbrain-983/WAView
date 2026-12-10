@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.waview.probe">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application android:label="WAView Media Probe" android:allowBackup="false">
         <activity android:name="dev.waview.app.MainActivity" android:exported="false"
             android:showWhenLocked="true" android:turnScreenOn="true"
@@ -8,6 +9,8 @@
             android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
         <provider android:name="dev.waview.app.ProbeProvider"
             android:authorities="dev.waview.probe.media" android:exported="false" />
+        <service android:name="dev.waview.app.StorageRetentionJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
     <instrumentation android:name="dev.waview.app.MediaProbe"
         android:targetPackage="dev.waview.probe" />

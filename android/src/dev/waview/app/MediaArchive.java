@@ -402,6 +402,7 @@ final class MediaArchive {
                                   BooleanSupplier current) throws IOException {
         if (!current.getAsBoolean() || !hasReadGrant(context.getContentResolver(), tree)) return false;
         MessageStore store = MessageStore.get(context);
+        if (store.isArchiveBaseline(key)) return false;
         File dir = store.archiveDir;
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Archive folder unavailable");
         File target = new File(dir, key.substring("archive:".length()) + ".bin");

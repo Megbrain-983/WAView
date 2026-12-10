@@ -100,7 +100,11 @@ public final class MainActivity extends Activity {
         } else {
             registerReceiver(changed, filter);
         }
-        CaptureService.STORAGE.execute(() -> MessageStore.get(this).recoverMedia(false));
+        CaptureService.STORAGE.execute(() -> {
+            MessageStore.get(this).recoverMedia(false);
+            StorageRetention.ensureJob(this);
+            StorageRetention.runIfDue(this, System.currentTimeMillis());
+        });
         dashboard.start();
         checkArchive();
     }

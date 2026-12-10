@@ -57,6 +57,7 @@ final class Dashboard {
     private ScrollView settingsScroll;
     private TextView captureTitle, captureDetail, emptyTitle, emptyDetail, storage, archiveState;
     private Button enableAccess, emptyAction, more;
+    private Button retention;
     private View captureDot, captureCard, accessDivider;
     private TextView homeHeading, searchSummary, homeStats;
     private TextView mediaSummary;
@@ -536,6 +537,9 @@ final class Dashboard {
         ui.pad(storage, 12, 10, 12, 10);
         disk.addView(storage);
         disk.addView(ui.divider());
+        retention = action(disk, "", () -> new RetentionSettings(activity).show());
+        updateRetentionLabel();
+        disk.addView(ui.divider());
         Button clear = action(disk, "Clear data", activity::confirmClear);
         clear.setTextColor(ui.palette.danger);
         settingsScroll.addView(content);
@@ -598,15 +602,17 @@ final class Dashboard {
         String source = historySource, app = historyApp, key = historyKey, fallback = historyFallback;
         MessageStore.AttachmentType type = mediaFilters.type();
         MessageStore.Availability availability = mediaFilters.availability();
-        if (screen == SETTINGS) archiveState.setText(activity.archiveSummary());
+        if (screen == SETTINGS) {
+            archiveState.setText(activity.archiveSummary());
+            updateRetentionLabel();
+        }
         CaptureService.STORAGE.execute(() -> {
             try {
                 MessageStore store = MessageStore.get(activity);
                 switch (screen) {
                     case SETTINGS:
-                        MessageStore.StorageSummary stats = store.storageInfo();
-                        deliver(request, () -> storage.setText(storageSummary(stats)
-                                + "\n" + countLabel(stats.archiveEntries, "archive entry", "archive entries")));
+                        MessageStore.StorageBreakdown stats = store.storageBreakdown();
+                        deliver(request, () -> storage.setText(storageBreakdown(stats)));
                         break;
                     case HOME:
                         List<MessageStore.Conversation> chats = store.conversations(term, before, limit + 1);
@@ -651,6 +657,18 @@ final class Dashboard {
     private String storageSummary(MessageStore.StorageSummary stats) {
         return countLabel(stats.previews, "saved preview", "saved previews") + " · "
                 + Formatter.formatShortFileSize(activity, stats.attachmentBytes) + " in attachment files";
+    }
+
+    private String storageBreakdown(MessageStore.StorageBreakdown stats) {
+        return countLabel(stats.summary.previews, "saved preview", "saved previews") + " · "
+                + countLabel(stats.summary.archiveEntries, "archive entry", "archive entries") + "\n"
+                + "Database · " + Formatter.formatShortFileSize(activity, stats.databaseBytes) + "\n"
+                + "Attachments · " + Formatter.formatShortFileSize(activity, stats.summary.attachmentBytes) + "\n"
+                + "Cache · " + Formatter.formatShortFileSize(activity, stats.cacheBytes);
+    }
+
+    private void updateRetentionLabel() {
+        retention.setText("Storage retention · " + StorageRetention.label(StorageRetention.days(activity)));
     }
 
     private void deliver(int request, Runnable action) {

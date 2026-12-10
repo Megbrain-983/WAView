@@ -55,6 +55,16 @@ The app has explicit Export and Clear buttons.
   copies. Tap **Load more** for older results. Export includes all saved rows.
 - Choose **Light**, **Dark**, or **AMOLED** under **Settings → Appearance → Theme**.
   WAView remembers your choice. AMOLED uses a black background.
+- **Settings → Storage** shows database, attachment, and cache sizes. Under
+  **Storage retention**, **Keep forever** is the default. The 30-, 90-, and
+  365-day policies preview the saved previews, archive entries, and attachment
+  files affected before you confirm. Age is measured from when WAView saved
+  each item, including when a chat was imported. A shared attachment stays
+  while any retained item references it.
+- An enabled policy removes eligible WAView copies immediately and checks daily
+  as Android allows. WAView also checks on launch if cleanup is due. This
+  changes WAView's own history and copies. Database pages freed by deletion can
+  be reused by SQLite, so the database file size may stay the same.
 - The JSONL export is unencrypted text and includes media availability/type metadata; it does
   not bundle media files. Keep exports private and delete copies you no longer need.
 - Tap **Save media** on an attachment to copy the file WAView stored to Downloads or

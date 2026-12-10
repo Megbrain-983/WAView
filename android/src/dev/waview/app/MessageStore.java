@@ -8,10 +8,13 @@ import android.database.sqlite.SQLiteOpenHelper;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 final class MessageStore extends SQLiteOpenHelper {
@@ -41,6 +44,7 @@ final class MessageStore extends SQLiteOpenHelper {
             + MEDIA_ROWS;
     private static MessageStore instance;
     private final File mediaDir;
+    private final File databaseFile;
     final File archiveDir;
     private final File cacheDir;
     private boolean recovered;
@@ -55,6 +59,7 @@ final class MessageStore extends SQLiteOpenHelper {
     MessageStore(Context context, String name) {
         super(context, name, null, VERSION);
         mediaDir = new File(context.getFilesDir(), "media");
+        databaseFile = context.getDatabasePath(name);
         archiveDir = new File(context.getFilesDir(), "archive");
         cacheDir = context.getCacheDir();
     }
@@ -133,6 +138,13 @@ final class MessageStore extends SQLiteOpenHelper {
 
     Set<String> archiveBaselineKeys() {
         return keys("SELECT media_key FROM archive_baseline");
+    }
+
+    boolean isArchiveBaseline(String key) {
+        try (Cursor rows = getReadableDatabase().rawQuery(
+                "SELECT 1 FROM archive_baseline WHERE media_key=?", new String[]{key})) {
+            return rows.moveToFirst();
+        }
     }
 
     Set<String> archivedKeys() {
@@ -366,6 +378,35 @@ final class MessageStore extends SQLiteOpenHelper {
         }
     }
 
+    static final class StorageBreakdown {
+        final StorageSummary summary;
+        final long databaseBytes, cacheBytes;
+
+        StorageBreakdown(StorageSummary summary, long databaseBytes, long cacheBytes) {
+            this.summary = summary;
+            this.databaseBytes = databaseBytes;
+            this.cacheBytes = cacheBytes;
+        }
+    }
+
+    StorageBreakdown storageBreakdown() {
+        StorageSummary summary = storageInfo();
+        long databaseBytes = databaseFile.length();
+        for (String suffix : new String[]{"-wal", "-shm", "-journal"}) {
+            databaseBytes += new File(databaseFile.getPath() + suffix).length();
+        }
+        return new StorageBreakdown(summary, databaseBytes, treeBytes(cacheDir));
+    }
+
+    private static long treeBytes(File file) {
+        if (Files.isSymbolicLink(file.toPath())) return 0;
+        if (file.isFile()) return file.length();
+        File[] children = file.listFiles();
+        long bytes = 0;
+        if (children != null) for (File child : children) bytes += treeBytes(child);
+        return bytes;
+    }
+
     private static long fileBytes(File directory) {
         File[] files = directory.listFiles();
         long bytes = 0;
@@ -523,6 +564,80 @@ final class MessageStore extends SQLiteOpenHelper {
         if (!(clearFiles(mediaDir) & clearFiles(archiveDir))) {
             throw new IllegalStateException("Some saved media could not be removed");
         }
+    }
+
+    static final class RetentionPreview {
+        final long previews, archiveEntries, attachmentBytes;
+        final int files;
+
+        RetentionPreview(long previews, long archiveEntries, int files, long attachmentBytes) {
+            this.previews = previews;
+            this.archiveEntries = archiveEntries;
+            this.files = files;
+            this.attachmentBytes = attachmentBytes;
+        }
+    }
+
+    RetentionPreview previewRetention(long cutoff) throws IOException {
+        return retention(getReadableDatabase(), cutoff, new ArrayList<>());
+    }
+
+    // The storage executor serializes this transaction and file removal with all media writes.
+    RetentionPreview applyRetention(long cutoff) throws IOException {
+        SQLiteDatabase db = getWritableDatabase();
+        List<File> expired = new ArrayList<>();
+        RetentionPreview preview;
+        db.beginTransaction();
+        try {
+            preview = retention(db, cutoff, expired);
+            String[] args = {Long.toString(cutoff)};
+            db.execSQL("INSERT OR IGNORE INTO archive_baseline(media_key)"
+                    + " SELECT notification_key FROM previews WHERE source='archive' AND captured_at<?", args);
+            db.delete("previews", "captured_at<?", args);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        boolean complete = true;
+        for (File file : expired) complete &= file.delete() || !file.exists();
+        if (!complete) {
+            recovered = false;
+            throw new IOException("Retention file cleanup incomplete");
+        }
+        return preview;
+    }
+
+    private RetentionPreview retention(SQLiteDatabase db, long cutoff, List<File> expired) throws IOException {
+        String[] args = {Long.toString(cutoff)};
+        long previews, archiveEntries;
+        try (Cursor count = db.rawQuery("SELECT count(CASE WHEN source<>'archive' THEN 1 END),"
+                + " count(CASE WHEN source='archive' THEN 1 END) FROM previews WHERE captured_at<?", args)) {
+            count.moveToFirst();
+            previews = count.getLong(0);
+            archiveEntries = count.getLong(1);
+        }
+        if (previews == 0 && archiveEntries == 0) return new RetentionPreview(0, 0, 0, 0);
+
+        Map<File, Boolean> references = new HashMap<>();
+        try (Cursor rows = db.rawQuery("SELECT media_path,max(captured_at) FROM previews"
+                + " WHERE media_path IS NOT NULL GROUP BY media_path", null)) {
+            while (rows.moveToNext()) {
+                File path = MediaFiles.ownedAttachment(mediaDir.getParentFile(), rows.getString(0));
+                if (path != null) {
+                    boolean retained = rows.getLong(1) >= cutoff;
+                    references.merge(path, retained, (a, b) -> a || b);
+                }
+            }
+        }
+        long bytes = 0;
+        for (Map.Entry<File, Boolean> entry : references.entrySet()) {
+            File file = entry.getKey();
+            if (!entry.getValue() && file.isFile()) {
+                expired.add(file);
+                bytes += file.length();
+            }
+        }
+        return new RetentionPreview(previews, archiveEntries, expired.size(), bytes);
     }
 
     private static boolean clearFiles(File directory) {
