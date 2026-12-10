@@ -10,10 +10,12 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.concurrent.CountDownLatch;
 
 public final class ProbeProvider extends ContentProvider {
     static final byte[] SAMPLE = {1, 2, 3, 4};
     static volatile boolean expired;
+    static volatile CountDownLatch reads;
 
     @Override public boolean onCreate() { return true; }
 
@@ -28,7 +30,10 @@ public final class ProbeProvider extends ContentProvider {
         try {
             file = File.createTempFile("fixture-", ".bin", getContext().getCacheDir());
             if (!"empty".equals(fixture)) Files.write(file.toPath(), SAMPLE);
-            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+            ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+            CountDownLatch currentReads = reads;
+            if (currentReads != null) currentReads.countDown();
+            return descriptor;
         } catch (IOException failure) {
             throw new FileNotFoundException("Could not prepare synthetic attachment");
         } finally {

@@ -30,4 +30,25 @@ were controlled by the test. The production installation was untouched.
 
 `WAViewMedia` structured records contain source, fixed outcome code, and monotonic durations in milliseconds. They exclude messages, sender and chat names, raw URIs, paths, and exception text. For notifications, `wait_ms` includes time before the individual copy begins on the shared executor. For the archive it includes scheduling and debounce. Archive elapsed time is measured from the start of the scan. Notification `COPIED` describes copying the attachment bytes. A later database failure is reported separately.
 
-Stage 1B should first isolate time-sensitive copies from bulk work. Use the latch-backed burst as a regression test and validate real Android grants before making claims about capture after a sender deletes a message.
+## Stage 1B regression
+
+Notification media uses a dedicated copy worker with eight outstanding
+attachments, including copies waiting to be saved. The newest attachments
+within a notification take priority. Overflow keeps the text preview and
+records `QUEUE_FULL`. Complete copies are staged privately and published
+through the existing serialized database writer. When the writer sees a copy
+already saved for an exact replay, it discards the staged duplicate.
+
+The Android probe now expects eight copies to read the fixture while the
+storage queue is still held. It verifies text fallback at capacity, distinct
+rows for changed timestamps, exact replay deduplication, cancellation before
+publication, and successful capture in a new session. A second instrumentation
+run after force-stopping only the probe verifies stored media and removal of an
+interrupted staging file. The host suite checks cancellation during an archive
+copy. Archive scans check the active folder session and grant at publication.
+An Android job stop invalidates job-only work while independent requests can
+continue.
+
+The probe simulates grant loss and delivery. Actual WhatsApp and WhatsApp
+Business listener grants, the Android folder picker, physical-device reboot,
+and OS-driven job stops still need manual verification.

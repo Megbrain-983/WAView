@@ -166,6 +166,7 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Clear", (dialog, which) -> {
                     CaptureService.STORAGE.execute(() -> {
                         try {
+                            CaptureService.discardPendingCaptures();
                             MediaArchive.disable(this);
                             MessageStore.get(this).clear();
                             runOnUiThread(() -> {

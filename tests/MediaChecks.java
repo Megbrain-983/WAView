@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class MediaChecks {
     public static void main(String[] args) throws Exception {
@@ -62,6 +63,16 @@ public final class MediaChecks {
             throw new AssertionError("Empty archive copy was accepted");
         } catch (MediaArchive.CopyRejected expected) {
             check(expected.outcome == MediaDiagnostics.Outcome.EMPTY, "Wrong empty-file outcome");
+        }
+        AtomicInteger polls = new AtomicInteger();
+        output.reset();
+        try {
+            MediaArchive.copyComplete(new ByteArrayInputStream(payload), output, payload.length,
+                    payload.length, () -> polls.getAndIncrement() == 0);
+            throw new AssertionError("Cancelled archive copy was accepted");
+        } catch (MediaArchive.CopyRejected expected) {
+            check(expected.outcome == MediaDiagnostics.Outcome.CANCELLED, "Wrong cancelled-file outcome");
+            check(output.size() > 0 && output.size() < payload.length, "Cancellation did not stop copying");
         }
         String key = MediaArchive.key("folder", "photo");
         check(key.equals(MediaArchive.key("folder", "photo")), "Repeat scans need stable keys");

@@ -29,3 +29,7 @@ fi
 result="$("${adb_cmd[@]}" shell am instrument -w -r dev.waview.probe/dev.waview.app.MediaProbe)"
 printf '%s\n' "$result"
 [[ "$result" == *"Media probe passed:"* && "$result" == *"INSTRUMENTATION_CODE: -1"* ]]
+"${adb_cmd[@]}" shell am force-stop dev.waview.probe
+result="$("${adb_cmd[@]}" shell am instrument -w -r -e restart true dev.waview.probe/dev.waview.app.MediaProbe)"
+printf '%s\n' "$result"
+[[ "$result" == *"Media probe restart passed."* && "$result" == *"INSTRUMENTATION_CODE: -1"* ]]

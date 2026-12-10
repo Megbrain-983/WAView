@@ -12,19 +12,37 @@ import android.service.notification.StatusBarNotification;
 import java.io.File;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 public final class MediaProbe extends Instrumentation {
+    private static final String BURST = "Synthetic burst";
+    private static final String CANCELLED = "Synthetic cancelled";
+    private boolean restart;
+
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        restart = "true".equals(arguments.getString("restart"));
         start();
     }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            require("dev.waview.probe".equals(getTargetContext().getPackageName()), "Isolated probe required");
+            if (restart) {
+                checkRestart();
+                result.putString("stream", "Media probe restart passed.\n");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            MessageStore.get(getTargetContext()).clear();
             ProbeProvider.expired = false;
             checkCopy("readable", true);
             checkCopy("denied", false);
@@ -33,9 +51,11 @@ public final class MediaProbe extends Instrumentation {
             checkCopy("temporary", true);
             MessageStore.Preview text = preview(null);
             require(text.mediaPath == null && "Synthetic preview".equals(text.body), "Omitted URI");
-            long wait = checkQueuedBurst();
+            checkQueuedBurst();
+            checkCancellation();
+            Files.write(new File(stagingDir(), "interrupted.part").toPath(), new byte[]{1});
             result.putString("stream", "Media probe passed: readable bytes, omitted URI, provider denial, "
-                    + "missing file, empty stream and expired burst. Last queued wait: " + wait + " ms.\n");
+                    + "missing file, empty stream, bounded burst, replay and cancellation.\n");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
             result.putString("stream", "Media probe failed: " + failure + "\n");
@@ -43,7 +63,78 @@ public final class MediaProbe extends Instrumentation {
         }
     }
 
-    private long checkQueuedBurst() throws Exception {
+    private void checkQueuedBurst() throws Exception {
+        List<MessageStore.Preview> previews = new ArrayList<>();
+        for (int index = 0; index <= NotificationCapture.MAX_ATTACHMENTS; index++) {
+            previews.add(fixture("temporary", BURST, index + 1));
+        }
+        previews.add(previews.get(0).withMedia(null, null));
+        withBlockedStorage(() -> {
+            ProbeProvider.reads = new CountDownLatch(NotificationCapture.MAX_ATTACHMENTS);
+            NotificationCapture.enqueue(getTargetContext(), previews, () -> true);
+            require(ProbeProvider.reads.await(8, TimeUnit.SECONDS), "Copies waited for bulk work");
+            ProbeProvider.expired = true;
+        });
+        await(() -> countMedia(BURST) == NotificationCapture.MAX_ATTACHMENTS, "Burst media did not save");
+        List<MessageStore.Preview> saved = MessageStore.get(getTargetContext()).find(BURST, 0);
+        require(saved.size() == NotificationCapture.MAX_ATTACHMENTS + 1,
+                "Exact replay or distinct timestamps handled incorrectly");
+        require(saved.stream().anyMatch(row -> row.messageTime == 1
+                && row.mediaPath == null), "Overflow lost the text preview");
+        ProbeProvider.expired = false;
+        withBlockedStorage(() -> {
+            ProbeProvider.reads = new CountDownLatch(1);
+            NotificationCapture.enqueue(getTargetContext(), Collections.singletonList(previews.get(1)), () -> true);
+            require(ProbeProvider.reads.await(8, TimeUnit.SECONDS), "Replay copy did not run");
+            await(() -> stagingDir().list().length > 0, "Replay did not stage");
+        });
+        await(() -> stagingDir().list().length == 0, "Duplicate staging file was retained");
+        require(MessageStore.get(getTargetContext()).find(BURST, 0).size() == saved.size(),
+                "Attachment replay added a row");
+    }
+
+    private void checkCancellation() throws Exception {
+        AtomicBoolean current = new AtomicBoolean(true);
+        withBlockedStorage(() -> {
+            ProbeProvider.reads = new CountDownLatch(1);
+            NotificationCapture.enqueue(getTargetContext(),
+                    Collections.singletonList(fixture("readable", CANCELLED, 100)), current::get);
+            require(ProbeProvider.reads.await(8, TimeUnit.SECONDS), "Cancelled fixture did not open");
+            await(() -> stagingDir().list().length == 1, "Cancelled fixture did not stage");
+            current.set(false);
+        });
+        await(() -> stagingDir().list().length == 0, "Cancelled capture left staging behind");
+        require(MessageStore.get(getTargetContext()).find(CANCELLED, 0).isEmpty(),
+                "Invalidated capture wrote to storage");
+        NotificationCapture.enqueue(getTargetContext(),
+                Collections.singletonList(fixture("readable", "Synthetic new session", 101)), () -> true);
+        await(() -> countMedia("Synthetic new session") == 1, "New capture session did not recover");
+    }
+
+    private void checkRestart() throws Exception {
+        require(countMedia(BURST) == NotificationCapture.MAX_ATTACHMENTS, "Committed media lost after restart");
+        File interrupted = new File(stagingDir(), "interrupted.part");
+        require(interrupted.isFile(), "Interrupted staging fixture is missing");
+        NotificationCapture.enqueue(getTargetContext(),
+                Collections.singletonList(fixture("readable", "Synthetic restart", 120)), () -> true);
+        await(() -> countMedia("Synthetic restart") == 1, "Capture did not resume");
+        require(!interrupted.exists(), "Restart retained interrupted staging");
+    }
+
+    private int countMedia(String text) {
+        return (int) MessageStore.get(getTargetContext()).find(text, 0).stream()
+                .filter(row -> row.mediaPath != null).count();
+    }
+
+    private File stagingDir() {
+        return new File(getTargetContext().getCacheDir(), "notification-media");
+    }
+
+    private interface Fixture {
+        void run() throws Exception;
+    }
+
+    private void withBlockedStorage(Fixture fixture) throws Exception {
         CountDownLatch bulkStarted = new CountDownLatch(1);
         CountDownLatch releaseBulk = new CountDownLatch(1);
         Future<?> bulk = CaptureService.STORAGE.submit(() -> {
@@ -53,23 +144,12 @@ public final class MediaProbe extends Instrumentation {
         });
         try {
             require(bulkStarted.await(10, TimeUnit.SECONDS), "Bulk fixture did not start");
-            long queued = MediaDiagnostics.now();
-            Future<Long> last = null;
-            for (int index = 0; index < 8; index++) {
-                last = CaptureService.STORAGE.submit(() -> {
-                    long wait = MediaDiagnostics.now() - queued;
-                    checkCopy("temporary", false, queued);
-                    return wait;
-                });
-            }
-            SystemClock.sleep(150);
-            require(!last.isDone(), "Copies bypassed the existing bulk queue");
-            ProbeProvider.expired = true;
+            fixture.run();
             releaseBulk.countDown();
             bulk.get(10, TimeUnit.SECONDS);
-            return last.get(10, TimeUnit.SECONDS);
         } finally {
             releaseBulk.countDown();
+            ProbeProvider.reads = null;
         }
     }
 
@@ -81,8 +161,8 @@ public final class MediaProbe extends Instrumentation {
         Uri uri = Uri.parse("content://dev.waview.probe.media/" + fixture);
         MessageStore.Preview input = preview(uri);
         require(uri.toString().equals(input.mediaPath), "Notification URI was lost");
-        MessageStore.Preview output = CaptureService.copyAttachment(getTargetContext(), input,
-                queuedAt);
+        MessageStore.Preview output = CaptureService.copyAttachment(getTargetContext().getContentResolver(),
+                new File(getTargetContext().getCacheDir(), "direct-probe"), input, queuedAt, () -> true);
         require((output.mediaPath != null) == available, "Unexpected availability for " + fixture);
         if (output.mediaPath != null) {
             File file = new File(output.mediaPath);
@@ -93,6 +173,18 @@ public final class MediaProbe extends Instrumentation {
                 file.delete();
             }
         }
+    }
+
+    private MessageStore.Preview fixture(String route, String text, long time) {
+        MessageStore.Preview input = preview(Uri.parse("content://dev.waview.probe.media/" + route));
+        return new MessageStore.Preview(input.notificationKey, input.packageName, input.chat, input.sender,
+                text, time, input.capturedAt, input.mediaPath, input.mediaMime, input.source);
+    }
+
+    private static void await(BooleanSupplier condition, String message) {
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        while (!condition.getAsBoolean() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(10);
+        require(condition.getAsBoolean(), message);
     }
 
     private MessageStore.Preview preview(Uri uri) {

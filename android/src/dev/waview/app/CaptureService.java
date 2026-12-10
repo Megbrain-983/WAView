@@ -1,8 +1,10 @@
 package dev.waview.app;
 
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.Person;
-import android.content.Context;
+import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
@@ -22,6 +24,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 import static dev.waview.app.MediaDiagnostics.Outcome.*;
 import static dev.waview.app.MediaDiagnostics.Source.NOTIFICATION;
@@ -31,25 +35,39 @@ public final class CaptureService extends NotificationListenerService {
     private static final String MEDIA_LOG = "WAViewMedia";
     private static final String UNKNOWN_MIME = "application/octet-stream";
     static final ExecutorService STORAGE = Executors.newSingleThreadExecutor();
+    private static final AtomicLong GENERATION = new AtomicLong();
     static volatile boolean connected;
+
+    static void discardPendingCaptures() {
+        GENERATION.incrementAndGet();
+    }
+
+    private boolean captureAllowed(long generation) {
+        return connected && GENERATION.get() == generation && getSystemService(NotificationManager.class)
+                .isNotificationListenerAccessGranted(new ComponentName(this, CaptureService.class));
+    }
 
     @Override
     public void onListenerConnected() {
+        discardPendingCaptures();
         connected = true;
         diagnostic("listener connected");
         signalChange();
         // Recover any previews still visible after the listener reconnects.
-        StatusBarNotification[] active = getActiveNotifications();
-        if (active != null) {
-            for (StatusBarNotification notification : active) {
-                onNotificationPosted(notification);
+        try {
+            StatusBarNotification[] active = getActiveNotifications();
+            if (active != null) {
+                for (StatusBarNotification notification : active) onNotificationPosted(notification);
             }
+        } catch (SecurityException failure) {
+            diagnostic("listener replay unavailable");
         }
     }
 
     @Override
     public void onListenerDisconnected() {
         connected = false;
+        discardPendingCaptures();
         diagnostic("listener disconnected");
         signalChange();
     }
@@ -57,13 +75,14 @@ public final class CaptureService extends NotificationListenerService {
     @Override
     public void onDestroy() {
         connected = false;
+        discardPendingCaptures();
         signalChange();
         super.onDestroy();
     }
 
     @Override
     public void onNotificationPosted(StatusBarNotification posted) {
-        if (posted == null) {
+        if (!connected || posted == null) {
             return;
         }
         String packageName = posted.getPackageName();
@@ -72,6 +91,7 @@ public final class CaptureService extends NotificationListenerService {
         }
         if (MediaArchive.configured(this)) MediaArchive.request(this, 2000, null);
 
+        long generation = GENERATION.get();
         try {
             List<MessageStore.Preview> previews = extract(posted);
             if (diagnosticsEnabled()) {
@@ -82,34 +102,7 @@ public final class CaptureService extends NotificationListenerService {
                 diagnostic("extracted rows=" + previews.size() + " uriCandidates=" + attachments);
             }
             if (!previews.isEmpty()) {
-                long queuedAt = MediaDiagnostics.now();
-                STORAGE.execute(() -> {
-                    long startedAt = MediaDiagnostics.now();
-                    List<MessageStore.Preview> stored = new ArrayList<>();
-                    boolean changed;
-                    try {
-                        MessageStore store = MessageStore.get(this);
-                        for (MessageStore.Preview preview : previews) {
-                            if (preview.mediaPath == null) {
-                                stored.add(preview);
-                            } else if (store.hasSavedMedia(preview)) {
-                                MediaDiagnostics.report(NOTIFICATION, ALREADY_SAVED, queuedAt, startedAt);
-                            } else {
-                                stored.add(copyAttachment(this, preview, queuedAt));
-                            }
-                        }
-                        changed = !stored.isEmpty() && store.save(stored);
-                    } catch (RuntimeException failure) {
-                        for (MessageStore.Preview row : stored) {
-                            if (row.mediaPath != null) new File(row.mediaPath).delete();
-                        }
-                        Log.e("WAView", "Could not store a notification preview");
-                        MediaDiagnostics.report(NOTIFICATION, STORAGE_ERROR, queuedAt, startedAt);
-                        return;
-                    }
-                    diagnostic("storage changed=" + changed);
-                    if (changed) signalChange();
-                });
+                NotificationCapture.enqueue(this, previews, () -> captureAllowed(generation));
             }
         } catch (RuntimeException failure) {
             Log.w("WAView", "Could not parse a notification");
@@ -202,7 +195,9 @@ public final class CaptureService extends NotificationListenerService {
         return value == null ? "" : value.toString().trim();
     }
 
-    static MessageStore.Preview copyAttachment(Context context, MessageStore.Preview preview, long queuedAt) {
+    static MessageStore.Preview copyAttachment(ContentResolver resolver, File directory,
+                                               MessageStore.Preview preview, long queuedAt,
+                                               BooleanSupplier current) {
         if (preview.mediaPath == null) return preview;
         long startedAt = MediaDiagnostics.now();
         Uri uri = Uri.parse(preview.mediaPath);
@@ -216,14 +211,15 @@ public final class CaptureService extends NotificationListenerService {
         MediaDiagnostics.Outcome outcome = PROVIDER_ERROR;
         try {
             int bytes;
-            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+            try (InputStream input = resolver.openInputStream(uri)) {
                 if (input == null) {
                     outcome = NO_STREAM;
                     return unavailable;
                 }
-                File dir = new File(context.getFilesDir(), "media");
-                if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot create media storage");
-                target = File.createTempFile("media-", ".bin", dir);
+                if (!directory.isDirectory() && !directory.mkdirs()) {
+                    throw new IOException("Cannot create media storage");
+                }
+                target = File.createTempFile("notification-", ".bin", directory);
                 try (FileOutputStream output = new FileOutputStream(target)) {
                     bytes = ChatImport.copy(input, output, ChatImport.FILE_LIMIT);
                 }
@@ -232,7 +228,11 @@ public final class CaptureService extends NotificationListenerService {
                     return unavailable;
                 }
             }
-            String mime = resolveMime(context, uri, target, declared);
+            if (!current.getAsBoolean()) {
+                outcome = CANCELLED;
+                return unavailable;
+            }
+            String mime = resolveMime(resolver, uri, target, declared);
             MessageStore.Preview result = preview.withMedia(target.getAbsolutePath(), mime);
             outcome = COPIED;
             return result;
@@ -253,10 +253,10 @@ public final class CaptureService extends NotificationListenerService {
         return unavailable;
     }
 
-    private static String resolveMime(Context context, Uri uri, File target, String mime) {
+    private static String resolveMime(ContentResolver resolver, Uri uri, File target, String mime) {
         if (mime != null && !UNKNOWN_MIME.equals(mime)) return mime;
         try {
-            mime = normalizeMime(context.getContentResolver().getType(uri));
+            mime = normalizeMime(resolver.getType(uri));
             if (mime != null && !UNKNOWN_MIME.equals(mime)) return mime;
         } catch (RuntimeException failure) {
             diagnostic("provider MIME lookup failed");

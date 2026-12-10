@@ -6,14 +6,14 @@ import android.os.Handler;
 import android.os.Looper;
 
 public final class ArchiveJob extends JobService {
-    private JobParameters running;
+    private volatile JobParameters running;
 
     @Override
     public boolean onStartJob(JobParameters parameters) {
         if (!MediaArchive.configured(this)) return false;
         running = parameters;
         Handler main = new Handler(Looper.getMainLooper());
-        MediaArchive.request(this, 0, () -> main.post(() -> {
+        MediaArchive.requestJob(this, () -> running == parameters, () -> main.post(() -> {
             if (running == parameters) {
                 running = null;
                 jobFinished(parameters, false);

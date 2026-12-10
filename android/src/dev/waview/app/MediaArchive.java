@@ -31,6 +31,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import static dev.waview.app.MediaDiagnostics.Outcome.*;
 import static dev.waview.app.MediaDiagnostics.Source.ARCHIVE;
@@ -48,6 +49,8 @@ final class MediaArchive {
     private static final ScheduledThreadPoolExecutor WORKER = new ScheduledThreadPoolExecutor(1);
     private static final List<Runnable> completions = new ArrayList<>();
     private static ScheduledFuture<?> pending;
+    private static boolean independentRequest;
+    private static BooleanSupplier pendingJob;
     private static long requestId;
 
     static {
@@ -116,6 +119,16 @@ final class MediaArchive {
     }
 
     static synchronized void request(Context context, long delayMillis, Runnable completion) {
+        independentRequest = true;
+        schedule(context, delayMillis, completion);
+    }
+
+    static synchronized void requestJob(Context context, BooleanSupplier active, Runnable completion) {
+        pendingJob = active;
+        schedule(context, 0, completion);
+    }
+
+    private static void schedule(Context context, long delayMillis, Runnable completion) {
         Context app = context.getApplicationContext();
         if (completion != null) completions.add(completion);
         if (pending != null && pending.getDelay(TimeUnit.MILLISECONDS) <= delayMillis) return;
@@ -127,49 +140,61 @@ final class MediaArchive {
 
     private static void runPending(Context context, long id, long queuedAt) {
         List<Runnable> callbacks;
+        boolean independent;
+        BooleanSupplier job;
         synchronized (MediaArchive.class) {
             if (id != requestId) return;
             pending = null;
             callbacks = new ArrayList<>(completions);
             completions.clear();
+            independent = independentRequest;
+            independentRequest = false;
+            job = pendingJob;
+            pendingJob = null;
         }
         try {
-            scan(context, queuedAt, MediaDiagnostics.now());
+            scan(context, queuedAt, MediaDiagnostics.now(),
+                    () -> independent || (job != null && job.getAsBoolean()));
         } finally {
             for (Runnable callback : callbacks) callback.run();
         }
     }
 
-    private static void scan(Context context, long queuedAt, long startedAt) {
+    private static void scan(Context context, long queuedAt, long startedAt, BooleanSupplier requested) {
         SharedPreferences preferences = settings(context);
         String treeString = preferences.getString("tree", null);
         if (treeString == null) return;
         String session = preferences.getString("session", "");
         Uri tree = Uri.parse(treeString);
+        BooleanSupplier current = () -> requested.getAsBoolean() && current(context, session);
         boolean baseline = !preferences.getBoolean("ready", false);
         try {
+            if (!current.getAsBoolean()) return;
             ContentResolver resolver = context.getContentResolver();
             if (!hasReadGrant(resolver, tree)) throw new SecurityException();
             List<Entry> entries = listMedia(resolver, tree);
             if (baseline) {
                 Set<String> keys = new HashSet<>();
                 for (Entry entry : entries) keys.add(key(treeString, entry.id));
-                CaptureService.STORAGE.submit(() -> {
-                    if (!current(context, session)) return;
+                boolean saved = CaptureService.STORAGE.submit(() -> {
+                    if (!current.getAsBoolean() || !hasReadGrant(resolver, tree)) return false;
                     MessageStore.get(context).replaceArchiveBaseline(keys);
                     preferences.edit().putBoolean("ready", true).remove("issue").remove("access_lost")
                             .putLong("last_check", System.currentTimeMillis()).commit();
                     signal(context);
+                    return true;
                 }).get();
-                MediaDiagnostics.report(ARCHIVE, current(context, session) ? BASELINE_READY : CANCELLED,
-                        queuedAt, startedAt);
+                if (!saved && current.getAsBoolean() && !hasReadGrant(resolver, tree)) {
+                    throw new SecurityException();
+                }
+                MediaDiagnostics.report(ARCHIVE, saved ? BASELINE_READY : CANCELLED, queuedAt, startedAt);
                 return;
             }
-            archiveNewFiles(context, tree, session, entries, queuedAt, startedAt);
+            archiveNewFiles(context, tree, session, entries, queuedAt, startedAt, current);
         } catch (WrongFolder failure) {
             MediaDiagnostics.report(ARCHIVE, WRONG_FOLDER, queuedAt, startedAt);
             CaptureService.STORAGE.execute(() -> {
-                if (!current(context, session)) return;
+                if (!current.getAsBoolean()) return;
                 disable(context);
                 preferences.edit().putString("issue", "Choose WhatsApp’s Media folder containing its Images or Video folder.").apply();
                 signal(context);
@@ -256,7 +281,7 @@ final class MediaArchive {
     }
 
     private static void archiveNewFiles(Context context, Uri tree, String session, List<Entry> files,
-                                        long queuedAt, long startedAt)
+                                        long queuedAt, long startedAt, BooleanSupplier current)
             throws IOException, InterruptedException, ExecutionException {
         MessageStore store = MessageStore.get(context);
         Set<String> archived = store.archivedKeys();
@@ -272,9 +297,10 @@ final class MediaArchive {
         if (leftovers != null) {
             for (File file : leftovers) file.delete();
         }
+        ContentResolver resolver = context.getContentResolver();
 
         for (Entry file : files) {
-            if (Thread.currentThread().isInterrupted() || !current(context, session)) {
+            if (Thread.currentThread().isInterrupted() || !current.getAsBoolean()) {
                 MediaDiagnostics.report(ARCHIVE, CANCELLED, queuedAt, startedAt);
                 return;
             }
@@ -293,17 +319,21 @@ final class MediaArchive {
             File staged = File.createTempFile("archive-", ".part", staging);
             try {
                 Uri source = DocumentsContract.buildDocumentUriUsingTree(tree, file.id);
-                ContentResolver resolver = context.getContentResolver();
                 long bytes;
                 try (InputStream input = resolver.openInputStream(source);
                      OutputStream output = new FileOutputStream(staged)) {
                     if (input == null) throw new CopyRejected(NO_STREAM);
-                    bytes = copyComplete(input, output, file.size, (int) Math.min(FILE_LIMIT, remaining));
+                    bytes = copyComplete(input, output, file.size, (int) Math.min(FILE_LIMIT, remaining),
+                            current);
                 }
+                if (!current.getAsBoolean()) throw new CopyRejected(CANCELLED);
                 Entry after = stat(resolver, source);
                 verifyStable(file.size, file.modified, after.size, after.modified);
                 if (!CaptureService.STORAGE.submit(
-                        () -> commit(context, session, key, file, staged)).get()) {
+                        () -> commit(context, tree, key, file, staged, current)).get()) {
+                    if (current.getAsBoolean() && !hasReadGrant(resolver, tree)) {
+                        throw new SecurityException();
+                    }
                     MediaDiagnostics.report(ARCHIVE, CANCELLED, queuedAt, startedAt);
                     return;
                 }
@@ -324,6 +354,7 @@ final class MediaArchive {
                 failed++;
             } catch (CopyRejected failure) {
                 MediaDiagnostics.report(ARCHIVE, failure.outcome, queuedAt, startedAt);
+                if (failure.outcome == CANCELLED) return;
                 failed++;
             } catch (IOException failure) {
                 MediaDiagnostics.report(ARCHIVE, IO_ERROR, queuedAt, startedAt);
@@ -335,12 +366,18 @@ final class MediaArchive {
         String issue = quotaReached ? "Archive storage limit reached. " : "";
         if (tooLarge > 0) issue += tooLarge + " files exceeded the 100 MiB limit. ";
         if (failed > 0) issue += failed + " files could not be copied and will be retried.";
-        status(context, session, issue.trim(), true, false);
+        if (current.getAsBoolean()) status(context, session, issue.trim(), true, false);
     }
 
     static int copyComplete(InputStream input, OutputStream output, long expected, int limit)
             throws IOException {
-        int bytes = ChatImport.copy(input, output, limit);
+        return copyComplete(input, output, expected, limit, () -> true);
+    }
+
+    static int copyComplete(InputStream input, OutputStream output, long expected, int limit,
+                            BooleanSupplier current) throws IOException {
+        int bytes = ChatImport.copy(input, output, limit, current);
+        if (!current.getAsBoolean()) throw new CopyRejected(CANCELLED);
         if (bytes == 0) throw new CopyRejected(EMPTY);
         if (expected >= 0 && bytes != expected) throw new CopyRejected(CHANGED);
         return bytes;
@@ -359,14 +396,18 @@ final class MediaArchive {
         }
     }
 
-    private static boolean commit(Context context, String session, String key, Entry entry, File staged)
-            throws IOException {
-        if (!current(context, session)) return false;
+    private static boolean commit(Context context, Uri tree, String key, Entry entry, File staged,
+                                  BooleanSupplier current) throws IOException {
+        if (!current.getAsBoolean() || !hasReadGrant(context.getContentResolver(), tree)) return false;
         MessageStore store = MessageStore.get(context);
         File dir = store.archiveDir;
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Archive folder unavailable");
         File target = new File(dir, key.substring("archive:".length()) + ".bin");
         if (!staged.renameTo(target)) throw new IOException("Could not move archived file");
+        if (!current.getAsBoolean() || !hasReadGrant(context.getContentResolver(), tree)) {
+            target.delete();
+            return false;
+        }
         long now = System.currentTimeMillis();
         try {
             store.saveArchive(new MessageStore.Preview(key, SOURCE, "WhatsApp media archive",

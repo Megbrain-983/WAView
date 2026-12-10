@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.CRC32;
@@ -207,9 +208,14 @@ final class ChatImport {
     }
 
     static int copy(InputStream input, OutputStream output, int limit) throws IOException {
+        return copy(input, output, limit, () -> true);
+    }
+
+    static int copy(InputStream input, OutputStream output, int limit,
+                    BooleanSupplier current) throws IOException {
         byte[] buffer = new byte[8192];
         int total = 0;
-        for (int count; (count = input.read(buffer)) != -1;) {
+        for (int count; current.getAsBoolean() && (count = input.read(buffer)) != -1;) {
             total += count;
             if (total > limit) throw new SizeLimitExceeded();
             output.write(buffer, 0, count);
