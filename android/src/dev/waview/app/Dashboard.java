@@ -1,7 +1,6 @@
 package dev.waview.app;
 
 import android.os.Bundle;
-import android.content.Context;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -9,10 +8,12 @@ import android.text.format.Formatter;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
@@ -21,6 +22,7 @@ import android.widget.TextView;
 
 import java.text.DateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -32,7 +34,9 @@ final class Dashboard {
     private static final int PAGE = 100;
     private final MainActivity activity;
     private final CalmUi ui;
-    private final LinearLayout root, nav;
+    private final LinearLayout root, nav, searchArea;
+    private final FrameLayout content;
+    private final Button[] tabs = new Button[3];
     private final View back, overflow;
     private final TextView title;
     private final int[] positions = new int[4];
@@ -48,15 +52,14 @@ final class Dashboard {
     private int page = HOME;
     private int setupOrigin = HOME;
     private int generation;
-    private boolean active, granted, ready, restoring;
+    private boolean active, granted, ready, restoring, imeVisible;
     private ListView list;
     private ScrollView settingsScroll;
     private TextView captureTitle, captureDetail, emptyTitle, emptyDetail, storage, archiveState;
     private Button enableAccess, emptyAccess, more;
-    private View clearSearch, captureDot;
-    private TextView filterDescription;
+    private View captureDot, captureCard;
+    private TextView homeHeading, searchSummary;
     private TextView mediaSummary;
-    private EditText search;
     private LinearLayout empty;
     private Conversations conversations;
 
@@ -98,10 +101,19 @@ final class Dashboard {
         bar.addView(overflow, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
         root.addView(bar);
         root.addView(ui.divider());
+        searchArea = ui.column();
+        ui.pad(searchArea, 16, 10, 16, 4);
+        searchArea.addView(searchField(), new LinearLayout.LayoutParams(-1, -2));
+        root.addView(searchArea);
+        content = new FrameLayout(activity);
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(ui.divider());
         nav = ui.row();
         nav.setGravity(Gravity.BOTTOM);
         nav.setBackgroundColor(BG);
         ui.pad(nav, 12, 5, 12, 5);
+        buildNav();
+        root.addView(nav);
         render();
     }
 
@@ -143,7 +155,9 @@ final class Dashboard {
     }
 
     void setImeVisible(boolean visible) {
+        imeVisible = visible;
         nav.setVisibility(visible ? View.GONE : View.VISIBLE);
+        updateHomeHeader();
     }
 
     boolean goBack() {
@@ -178,14 +192,13 @@ final class Dashboard {
         root.removeCallbacks(searchRefresh);
         generation++;
         View focused = activity.getCurrentFocus();
-        if (focused != null) {
+        if (focused instanceof EditText) {
             activity.getSystemService(InputMethodManager.class)
                     .hideSoftInputFromWindow(focused.getWindowToken(), 0);
             focused.clearFocus();
         }
         page = destination;
         render();
-        root.requestFocus();
         refresh();
     }
 
@@ -220,52 +233,61 @@ final class Dashboard {
 
     private void render() {
         setupCheck.hide();
-        while (root.getChildCount() > 2) root.removeViewAt(2);
+        content.removeAllViews();
         list = null;
         restoring = true;
         settingsScroll = null;
         captureTitle = captureDetail = null;
-        captureDot = null;
+        captureDot = captureCard = null;
         enableAccess = emptyAccess = null;
-        search = null;
+        searchArea.setVisibility(page == HOME ? View.VISIBLE : View.GONE);
         back.setVisibility(page == HISTORY || page == SETUP ? View.VISIBLE : View.GONE);
         back.setContentDescription(page == SETUP ? "Back" : "Back to conversations");
         title.setText(page == SETUP ? "Check setup" : page == HISTORY ? historyTitle
                 : page == MEDIA ? "Media" : page == SETTINGS ? "Settings" : "WAView");
         overflow.setVisibility(page == HOME ? View.VISIBLE : View.GONE);
+        View screen;
         if (page == SETUP) {
-            root.addView(setupCheck.build(), new LinearLayout.LayoutParams(-1, 0, 1));
+            screen = setupCheck.build();
         } else if (page == SETTINGS) {
-            root.addView(settings(), new LinearLayout.LayoutParams(-1, 0, 1));
+            screen = settings();
         } else {
             list = feed();
-            root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+            screen = list;
         }
-        root.addView(ui.divider());
-        root.addView(nav);
-        renderNav();
+        screen.setAccessibilityPaneTitle(page == HOME ? "Home" : title.getText());
+        content.addView(screen, new FrameLayout.LayoutParams(-1, -1));
+        updateSelectedTab();
     }
 
-    private void renderNav() {
-        nav.removeAllViews();
+    private void buildNav() {
         String[] labels = {"Home", "Media", "Settings"};
         for (int index = 0; index < labels.length; index++) {
             final int destination = index;
-            boolean selected = page == index || page == HISTORY && index == HOME
-                    || page == SETUP && index == setupOrigin;
-            Button button = ui.button(labels[index], selected ? SAGE : BG);
+            Button button = ui.button(labels[index], BG);
+            tabs[index] = button;
             button.setMinWidth(0);
             button.setMinimumWidth(0);
-            button.setTextSize(12);
-            button.setSelected(selected);
-            button.setCompoundDrawablesRelativeWithIntrinsicBounds(null,
-                    ui.glyph(labels[index], selected ? ACCENT : MUTED), null, null);
+            button.setTextSize(13);
+            ui.pad(button, 4, 6, 4, 6);
             button.setCompoundDrawablePadding(ui.dp(2));
             button.setOnClickListener(view -> navigate(destination));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
             params.setMarginStart(ui.dp(3));
             params.setMarginEnd(ui.dp(3));
             nav.addView(button, params);
+        }
+    }
+
+    private void updateSelectedTab() {
+        int selectedTab = page == HISTORY ? HOME : page == SETUP ? setupOrigin : page;
+        for (int index = 0; index < tabs.length; index++) {
+            Button button = tabs[index];
+            boolean selected = index == selectedTab;
+            button.setSelected(selected);
+            button.setBackground(ui.tap(selected ? SAGE : BG, 14, false));
+            button.setCompoundDrawablesRelativeWithIntrinsicBounds(null,
+                    ui.glyph(button.getText().toString(), selected ? ACCENT : MUTED), null, null);
         }
     }
 
@@ -278,11 +300,14 @@ final class Dashboard {
         LinearLayout header = ui.column();
         ui.pad(header, 0, 12, 0, 8);
         if (page == HOME) {
-            header.addView(captureCard());
-            header.addView(searchField());
-            section(header, "Recent conversations", null);
-            filterDescription = ui.text("", 13, MUTED);
-            header.addView(filterDescription);
+            captureCard = buildCaptureCard();
+            header.addView(captureCard);
+            homeHeading = section(header, "", null);
+            searchSummary = ui.text("", 13, MUTED);
+            searchSummary.setVisibility(View.GONE);
+            searchSummary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            header.addView(searchSummary);
+            updateHomeHeader();
         } else if (page == MEDIA) {
             section(header, "Saved attachments", "Photos, videos and other files from your saved previews.");
             mediaSummary = ui.text("No files available to save in this list.", 13, MUTED);
@@ -306,6 +331,7 @@ final class Dashboard {
         }
         empty = ui.column();
         empty.setVisibility(View.GONE);
+        empty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         empty.setBackground(ui.shape(WHITE, 18, true));
         ui.pad(empty, 16, 16, 16, 16);
         emptyTitle = ui.heading("", 17);
@@ -337,7 +363,7 @@ final class Dashboard {
         return view;
     }
 
-    private LinearLayout captureCard() {
+    private LinearLayout buildCaptureCard() {
         LinearLayout card = ui.column();
         card.setBackground(ui.shape(SAGE, 16, false));
         ui.pad(card, 14, 10, 14, 10);
@@ -367,34 +393,35 @@ final class Dashboard {
 
     private LinearLayout searchField() {
         LinearLayout field = ui.row();
-        LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-1, -2);
-        space.topMargin = ui.dp(12);
-        field.setLayoutParams(space);
         field.setBackground(ui.shape(WHITE, 20, true));
-        search = new EditText(activity);
+        EditText search = new EditText(activity);
         search.setSingleLine(true);
         search.setTextSize(15);
         search.setTextColor(INK);
         search.setHintTextColor(MUTED);
         search.setHint("Search saved previews");
         search.setText(query);
+        search.setSelection(search.length());
         search.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
-        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         search.setBackground(null);
         search.setMinHeight(ui.dp(52));
         search.setCompoundDrawablesRelativeWithIntrinsicBounds(ui.glyph("Search", MUTED), null, null, null);
         search.setCompoundDrawablePadding(ui.dp(9));
         ui.pad(search, 14, 6, 0, 6);
         search.setOnEditorActionListener((view, action, event) -> {
-            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
             activity.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(view.getWindowToken(), 0);
             refresh();
             return true;
         });
         field.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
-        clearSearch = ui.iconButton("Clear search", "Clear");
+        View clearSearch = ui.iconButton("Clear search", "Clear");
         clearSearch.setVisibility(query.isEmpty() ? View.INVISIBLE : View.VISIBLE);
-        clearSearch.setOnClickListener(view -> search.setText(""));
+        clearSearch.setOnClickListener(view -> {
+            if (view.hasFocus()) search.requestFocus();
+            search.setText("");
+        });
         field.addView(clearSearch, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -402,7 +429,15 @@ final class Dashboard {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 query = s.toString();
                 clearSearch.setVisibility(query.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+                updateHomeHeader();
+                searchSummary.setVisibility(View.GONE);
+                empty.setVisibility(View.GONE);
+                more.setVisibility(View.GONE);
+                conversations.replace(Collections.emptyList());
+                positions[HOME] = offsets[HOME] = 0;
                 limits[HOME] = PAGE;
+                restoring = true;
+                list.setSelectionFromTop(0, 0);
                 generation++;
                 root.removeCallbacks(searchRefresh);
                 root.postDelayed(searchRefresh, 160);
@@ -411,11 +446,20 @@ final class Dashboard {
         return field;
     }
 
-    private void section(LinearLayout container, String name, String detail) {
+    private void updateHomeHeader() {
+        if (captureCard == null) return;
+        boolean searching = !query.trim().isEmpty();
+        captureCard.setVisibility(searching || imeVisible ? View.GONE : View.VISIBLE);
+        String heading = searching ? "Search results" : "Recent conversations";
+        if (!heading.contentEquals(homeHeading.getText())) homeHeading.setText(heading);
+    }
+
+    private TextView section(LinearLayout container, String name, String detail) {
         TextView heading = ui.heading(name, 17);
         ui.pad(heading, 0, 13, 0, 5);
         container.addView(heading);
         if (detail != null && !detail.isEmpty()) container.addView(ui.text(detail, 13, MUTED));
+        return heading;
     }
 
     private View settings() {
@@ -543,8 +587,13 @@ final class Dashboard {
     private void showChats(List<MessageStore.Conversation> rows, String term, int limit) {
         rememberPosition();
         boolean searching = !term.trim().isEmpty();
-        filterDescription.setText(searching && !rows.isEmpty() ? "Conversations matching your search" : "");
-        filterDescription.setVisibility(searching && !rows.isEmpty() ? View.VISIBLE : View.GONE);
+        int count = rows.size();
+        if (searching && count > 0) {
+            String summary = count > limit ? "First " + limit + " matching conversations"
+                    : count == 1 ? "1 matching conversation" : count + " matching conversations";
+            if (!summary.contentEquals(searchSummary.getText())) searchSummary.setText(summary);
+        }
+        searchSummary.setVisibility(searching && count > 0 ? View.VISIBLE : View.GONE);
         more.setVisibility(rows.size() > limit ? View.VISIBLE : View.GONE);
         conversations.replace(rows.subList(0, Math.min(rows.size(), limit)));
         if (rows.isEmpty()) {
@@ -579,7 +628,7 @@ final class Dashboard {
 
     private void restoreList() {
         int position = Math.min(positions[page], Math.max(0, list.getCount() - 1));
-        if (list.getFirstVisiblePosition() != position || position > 0 || offsets[page] != 0) {
+        if (restoring || list.getFirstVisiblePosition() != position || position > 0 || offsets[page] != 0) {
             list.setSelectionFromTop(position, offsets[page]);
         }
         restoring = false;
@@ -633,7 +682,8 @@ final class Dashboard {
             LinearLayout card = ui.row();
             ui.pad(card, 12, 13, 12, 13);
             card.setMinimumHeight(ui.dp(76));
-            card.setBackground(ui.shape(WHITE, 16, true));
+            card.setBackground(ui.tap(WHITE, 16, true));
+            card.setDuplicateParentStateEnabled(true);
             avatar = ui.heading("", 15);
             avatar.setAccessibilityHeading(false);
             avatar.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -657,7 +707,6 @@ final class Dashboard {
             next.setBackground(ui.glyph("Next", MUTED));
             card.addView(next, new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19)));
             addView(card, new LinearLayout.LayoutParams(-1, -2));
-            setBackground(ui.tap(BG, 16, false));
         }
 
         void bind(MessageStore.Conversation item) {
