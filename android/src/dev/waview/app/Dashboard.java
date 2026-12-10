@@ -57,7 +57,7 @@ final class Dashboard {
     private ScrollView settingsScroll;
     private TextView captureTitle, captureDetail, emptyTitle, emptyDetail, storage, archiveState;
     private Button enableAccess, emptyAction, more;
-    private View captureDot, captureCard;
+    private View captureDot, captureCard, accessDivider;
     private TextView homeHeading, searchSummary, homeStats;
     private TextView mediaSummary;
     private LinearLayout empty;
@@ -249,6 +249,7 @@ final class Dashboard {
         settingsScroll = null;
         captureTitle = captureDetail = null;
         captureDot = captureCard = null;
+        accessDivider = null;
         enableAccess = emptyAction = null;
         homeStats = null;
         searchArea.setVisibility(page == HOME ? View.VISIBLE : View.GONE);
@@ -507,8 +508,9 @@ final class Dashboard {
         capture.addView(captureTitle);
         capture.addView(captureDetail);
         capture.addView(ui.divider());
-        action(capture, "Notification access", activity::notificationAccess);
-        capture.addView(ui.divider());
+        enableAccess = action(capture, "Enable access", activity::notificationAccess);
+        accessDivider = ui.divider();
+        capture.addView(accessDivider);
         action(capture, "Check setup", this::openSetup);
         capture.addView(ui.divider());
         action(capture, "Media archive", activity::showArchiveSettings);
@@ -568,7 +570,9 @@ final class Dashboard {
         captureDetail.setText(ready ? "New notification previews are saved on this device."
                 : granted ? "Notification access is enabled. The listener is still connecting."
                 : "Allow notification access to save WhatsApp previews.");
-        if (enableAccess != null) enableAccess.setVisibility(granted ? View.GONE : View.VISIBLE);
+        int accessVisibility = granted ? View.GONE : View.VISIBLE;
+        if (enableAccess != null) enableAccess.setVisibility(accessVisibility);
+        if (accessDivider != null) accessDivider.setVisibility(accessVisibility);
     }
 
     void refresh() {

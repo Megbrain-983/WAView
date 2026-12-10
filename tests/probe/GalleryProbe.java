@@ -8,12 +8,16 @@ import android.content.Intent;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.os.SystemClock;
+import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.EditText;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.TextView;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -43,6 +47,7 @@ final class GalleryProbe {
         Activity activity = instrumentation.startActivitySync(new Intent(context, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
+            instrumentation.runOnMainSync(() -> verifyAccessAction((MainActivity) activity));
             await(() -> find(automation, "Notification access required") != null, "Permission state");
             await(() -> findPrefix(automation, "16 saved previews") != null, "Home storage summary");
             instrumentation.runOnMainSync(() -> findView(activity.getWindow().getDecorView(), EditText.class)
@@ -108,6 +113,37 @@ final class GalleryProbe {
             instrumentation.removeMonitor(monitor);
             instrumentation.runOnMainSync(() -> (current == null ? activity : current).finish());
         }
+    }
+
+    private static void verifyAccessAction(MainActivity activity) {
+        LinearLayout root = new CalmUi(activity).column();
+        Dashboard dashboard = new Dashboard(activity, root, new Bundle());
+        Button settings = labelledButton(root, "Settings");
+        require(settings != null && settings.performClick(), "Cannot open notification settings controls");
+        Button enable = labelledButton(root, "Enable access");
+        require(enable != null, "Settings has no action for granting access");
+        dashboard.setCapture(false, false);
+        require(enable.getVisibility() == View.VISIBLE, "Missing permission did not show the action");
+        dashboard.setCapture(true, false);
+        require(enable.getVisibility() == View.GONE, "Granted permission still offered to enable access");
+        dashboard.setCapture(true, true);
+        require(enable.getVisibility() == View.GONE, "Active capture still offered to enable access");
+        dashboard.setCapture(false, false);
+        require(enable.getVisibility() == View.VISIBLE, "Revoked permission did not restore the action");
+    }
+
+    private static Button labelledButton(View view, String label) {
+        if (view instanceof Button && label.contentEquals(((TextView) view).getText())) {
+            return (Button) view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int index = 0; index < group.getChildCount(); index++) {
+                Button found = labelledButton(group.getChildAt(index), label);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static void verifyAppearance(Instrumentation instrumentation, UiAutomation automation,
