@@ -119,6 +119,12 @@ final class GalleryProbe {
             await(() -> find(automation, "1 matching conversation") != null, "Search after theme changes");
             press(automation, "Settings");
             Activity settings = monitor.getLastActivity();
+            press(automation, "Pause capture");
+            await(() -> CapturePrivacy.paused(context) && find(automation, "Resume capture") != null,
+                    "Pause control did not update");
+            press(automation, "Resume capture");
+            await(() -> !CapturePrivacy.paused(context) && find(automation, "Pause capture") != null,
+                    "Resume control did not update");
             instrumentation.runOnMainSync(() -> findView(settings.getWindow().getDecorView(), ScrollView.class)
                     .fullScroll(View.FOCUS_DOWN));
             await(() -> findPrefix(automation, "125 saved previews") != null, "Settings storage breakdown");
@@ -145,11 +151,14 @@ final class GalleryProbe {
         Button settings = labelledButton(root, "Settings");
         require(settings != null && settings.performClick(), "Cannot open notification settings controls");
         Button enable = labelledButton(root, "Enable access");
-        require(enable != null, "Settings has no action for granting access");
+        Button revoke = labelledButton(root, "Revoke notification access");
+        require(enable != null && revoke != null, "Settings has no notification access controls");
         dashboard.setCapture(false, false);
         require(enable.getVisibility() == View.VISIBLE, "Missing permission did not show the action");
+        require(revoke.getVisibility() == View.GONE, "Missing permission displayed a revoke action");
         dashboard.setCapture(true, false);
         require(enable.getVisibility() == View.GONE, "Granted permission still offered to enable access");
+        require(revoke.getVisibility() == View.VISIBLE, "Granted permission did not show its revoke action");
         dashboard.setCapture(true, true);
         require(enable.getVisibility() == View.GONE, "Active capture still offered to enable access");
         dashboard.setCapture(false, false);

@@ -79,8 +79,8 @@ final class MediaArchive {
                 .putString("session", UUID.randomUUID().toString()).commit();
         if (old != null && !old.equals(tree.toString())) release(context, Uri.parse(old));
         ensureJob(context);
-        request(context, 0, null);
-        signal(context);
+        if (!CapturePrivacy.paused(context)) request(context, 0, null);
+        UiUpdates.changed();
     }
 
     static void disable(Context context) {
@@ -90,7 +90,7 @@ final class MediaArchive {
         context.getSystemService(JobScheduler.class).cancel(JOB_ID);
         if (old != null) release(context, Uri.parse(old));
         MessageStore.get(context).replaceArchiveBaseline(java.util.Collections.emptySet());
-        signal(context);
+        UiUpdates.changed();
     }
 
     private static void release(Context context, Uri uri) {
@@ -161,12 +161,14 @@ final class MediaArchive {
     }
 
     private static void scan(Context context, long queuedAt, long startedAt, BooleanSupplier requested) {
+        BooleanSupplier permit = CapturePrivacy.permit(context);
+        if (!permit.getAsBoolean()) return;
         SharedPreferences preferences = settings(context);
         String treeString = preferences.getString("tree", null);
         if (treeString == null) return;
         String session = preferences.getString("session", "");
         Uri tree = Uri.parse(treeString);
-        BooleanSupplier current = () -> requested.getAsBoolean() && current(context, session);
+        BooleanSupplier current = () -> permit.getAsBoolean() && requested.getAsBoolean() && current(context, session);
         boolean baseline = !preferences.getBoolean("ready", false);
         try {
             if (!current.getAsBoolean()) return;
@@ -174,7 +176,8 @@ final class MediaArchive {
             if (!hasReadGrant(resolver, tree)) throw new SecurityException();
             CaptureService.STORAGE.submit(() -> MessageStore.get(context).recoverMedia(false)).get();
             if (!current.getAsBoolean()) return;
-            List<Entry> entries = listMedia(resolver, tree);
+            List<Entry> entries = listMedia(resolver, tree, current);
+            if (!current.getAsBoolean()) return;
             if (baseline) {
                 Set<String> keys = new HashSet<>();
                 for (Entry entry : entries) keys.add(key(treeString, entry.id));
@@ -183,7 +186,7 @@ final class MediaArchive {
                     MessageStore.get(context).replaceArchiveBaseline(keys);
                     preferences.edit().putBoolean("ready", true).remove("issue").remove("access_lost")
                             .putLong("last_check", System.currentTimeMillis()).commit();
-                    signal(context);
+                    UiUpdates.changed();
                     return true;
                 }).get();
                 if (!saved && current.getAsBoolean() && !hasReadGrant(resolver, tree)) {
@@ -192,24 +195,24 @@ final class MediaArchive {
                 MediaDiagnostics.report(ARCHIVE, saved ? BASELINE_READY : CANCELLED, queuedAt, startedAt);
                 return;
             }
-            archiveNewFiles(context, tree, session, entries, queuedAt, startedAt, current);
+            archiveNewFiles(context, tree, entries, queuedAt, startedAt, current);
         } catch (WrongFolder failure) {
             MediaDiagnostics.report(ARCHIVE, WRONG_FOLDER, queuedAt, startedAt);
             CaptureService.STORAGE.execute(() -> {
                 if (!current.getAsBoolean()) return;
                 disable(context);
                 preferences.edit().putString("issue", "Choose WhatsApp’s Media folder containing its Images or Video folder.").apply();
-                signal(context);
+                UiUpdates.changed();
             });
         } catch (SecurityException failure) {
             MediaDiagnostics.report(ARCHIVE, ACCESS_DENIED, queuedAt, startedAt);
-            status(context, session, "Folder access lost. Choose the folder again.", false, true);
+            status(context, current, "Folder access lost. Choose the folder again.", false, true);
         } catch (InterruptedException failure) {
             MediaDiagnostics.report(ARCHIVE, CANCELLED, queuedAt, startedAt);
             Thread.currentThread().interrupt();
         } catch (IOException | ExecutionException | RuntimeException failure) {
             MediaDiagnostics.report(ARCHIVE, IO_ERROR, queuedAt, startedAt);
-            status(context, session, "Could not check the media folder. WAView will retry.", false, false);
+            status(context, current, "Could not check the media folder. WAView will retry.", false, false);
         }
     }
 
@@ -218,7 +221,8 @@ final class MediaArchive {
                 .anyMatch(permission -> permission.isReadPermission() && tree.equals(permission.getUri()));
     }
 
-    private static List<Entry> listMedia(ContentResolver resolver, Uri tree) throws IOException {
+    private static List<Entry> listMedia(ContentResolver resolver, Uri tree, BooleanSupplier current)
+            throws IOException {
         String root = DocumentsContract.getTreeDocumentId(tree);
         Uri rootUri = DocumentsContract.buildDocumentUriUsingTree(tree, root);
         Entry folder = stat(resolver, rootUri);
@@ -227,9 +231,10 @@ final class MediaArchive {
         Set<String> visited = new HashSet<>();
         boolean found = false;
         for (Entry entry : children(resolver, tree, root)) {
+            if (!current.getAsBoolean()) return files;
             if (entry.directory() && mediaFolder(entry.name)) {
                 found = true;
-                listMedia(resolver, tree, entry.id, visited, files, 0);
+                listMedia(resolver, tree, entry.id, visited, files, 0, current);
             }
         }
         if (!found) throw new WrongFolder();
@@ -244,13 +249,14 @@ final class MediaArchive {
     }
 
     private static void listMedia(ContentResolver resolver, Uri tree, String folder, Set<String> visited,
-                                  List<Entry> files, int depth) throws IOException {
-        if (depth > 12 || !visited.add(folder)) return;
+                                  List<Entry> files, int depth, BooleanSupplier current) throws IOException {
+        if (!current.getAsBoolean() || depth > 12 || !visited.add(folder)) return;
         for (Entry entry : children(resolver, tree, folder)) {
+            if (!current.getAsBoolean()) return;
             if (entry.name.startsWith(".") || (entry.flags & Document.FLAG_VIRTUAL_DOCUMENT) != 0) continue;
             if (entry.directory()) {
                 if (!"sent".equalsIgnoreCase(entry.name)) {
-                    listMedia(resolver, tree, entry.id, visited, files, depth + 1);
+                    listMedia(resolver, tree, entry.id, visited, files, depth + 1, current);
                 }
             } else if (isSupportedMedia(entry.mime)) {
                 files.add(entry);
@@ -282,7 +288,7 @@ final class MediaArchive {
         }
     }
 
-    private static void archiveNewFiles(Context context, Uri tree, String session, List<Entry> files,
+    private static void archiveNewFiles(Context context, Uri tree, List<Entry> files,
                                         long queuedAt, long startedAt, BooleanSupplier current)
             throws IOException, InterruptedException, ExecutionException {
         MessageStore store = MessageStore.get(context);
@@ -368,7 +374,7 @@ final class MediaArchive {
         String issue = quotaReached ? "Archive storage limit reached. " : "";
         if (tooLarge > 0) issue += tooLarge + " files exceeded the 100 MiB limit. ";
         if (failed > 0) issue += failed + " files could not be copied and will be retried.";
-        if (current.getAsBoolean()) status(context, session, issue.trim(), true, false);
+        if (current.getAsBoolean()) status(context, current, issue.trim(), true, false);
     }
 
     static int copyComplete(InputStream input, OutputStream output, long expected, int limit)
@@ -454,25 +460,22 @@ final class MediaArchive {
         return session.equals(settings(context).getString("session", null));
     }
 
-    private static void status(Context context, String session, String issue, boolean checked, boolean accessLost) {
+    private static void status(Context context, BooleanSupplier current, String issue,
+                               boolean checked, boolean accessLost) {
         try {
             CaptureService.STORAGE.submit(() -> {
-                if (!current(context, session)) return;
+                if (!current.getAsBoolean()) return;
                 SharedPreferences.Editor edit = settings(context).edit().putString("issue", issue)
                         .putBoolean("access_lost", accessLost);
                 if (checked) edit.putLong("last_check", System.currentTimeMillis());
                 edit.apply();
-                signal(context);
+                UiUpdates.changed();
             }).get();
         } catch (InterruptedException failure) {
             Thread.currentThread().interrupt();
         } catch (ExecutionException failure) {
             CaptureService.diagnostic("could not update archive check status");
         }
-    }
-
-    private static void signal(Context context) {
-        context.sendBroadcast(new Intent(CaptureService.CHANGED).setPackage(context.getPackageName()));
     }
 
     private static final class WrongFolder extends IOException {}

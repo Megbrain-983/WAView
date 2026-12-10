@@ -5,7 +5,6 @@ import android.app.NotificationManager;
 import android.app.Person;
 import android.content.ComponentName;
 import android.content.ContentResolver;
-import android.content.Intent;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
@@ -31,7 +30,6 @@ import static dev.waview.app.MediaDiagnostics.Outcome.*;
 import static dev.waview.app.MediaDiagnostics.Source.NOTIFICATION;
 
 public final class CaptureService extends NotificationListenerService {
-    static final String CHANGED = "dev.waview.app.PREVIEWS_CHANGED";
     private static final String MEDIA_LOG = "WAViewMedia";
     private static final String UNKNOWN_MIME = "application/octet-stream";
     static final ExecutorService STORAGE = Executors.newSingleThreadExecutor();
@@ -43,7 +41,8 @@ public final class CaptureService extends NotificationListenerService {
     }
 
     private boolean captureAllowed(long generation) {
-        return connected && GENERATION.get() == generation && getSystemService(NotificationManager.class)
+        return connected && GENERATION.get() == generation && !CapturePrivacy.paused(this)
+                && getSystemService(NotificationManager.class)
                 .isNotificationListenerAccessGranted(new ComponentName(this, CaptureService.class));
     }
 
@@ -52,7 +51,8 @@ public final class CaptureService extends NotificationListenerService {
         discardPendingCaptures();
         connected = true;
         diagnostic("listener connected");
-        signalChange();
+        UiUpdates.changed();
+        if (CapturePrivacy.paused(this)) return;
         // Recover any previews still visible after the listener reconnects.
         try {
             StatusBarNotification[] active = getActiveNotifications();
@@ -69,20 +69,20 @@ public final class CaptureService extends NotificationListenerService {
         connected = false;
         discardPendingCaptures();
         diagnostic("listener disconnected");
-        signalChange();
+        UiUpdates.changed();
     }
 
     @Override
     public void onDestroy() {
         connected = false;
         discardPendingCaptures();
-        signalChange();
+        UiUpdates.changed();
         super.onDestroy();
     }
 
     @Override
     public void onNotificationPosted(StatusBarNotification posted) {
-        if (!connected || posted == null) {
+        if (!connected || posted == null || CapturePrivacy.paused(this)) {
             return;
         }
         String packageName = posted.getPackageName();
@@ -311,7 +311,4 @@ public final class CaptureService extends NotificationListenerService {
         return "Attachment";
     }
 
-    private void signalChange() {
-        sendBroadcast(new Intent(CHANGED).setPackage(getPackageName()));
-    }
 }

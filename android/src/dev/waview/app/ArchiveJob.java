@@ -10,7 +10,7 @@ public final class ArchiveJob extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters parameters) {
-        if (!MediaArchive.configured(this)) return false;
+        if (!MediaArchive.configured(this) || CapturePrivacy.paused(this)) return false;
         running = parameters;
         Handler main = new Handler(Looper.getMainLooper());
         MediaArchive.requestJob(this, () -> running == parameters, () -> main.post(() -> {

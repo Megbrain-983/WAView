@@ -1,7 +1,6 @@
 package dev.waview.app;
 
 import android.content.Context;
-import android.content.Intent;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -27,6 +26,9 @@ final class NotificationCapture {
 
     static void enqueue(Context context, List<MessageStore.Preview> previews, BooleanSupplier current) {
         Context app = context.getApplicationContext();
+        BooleanSupplier permit = CapturePrivacy.permit(app);
+        if (!permit.getAsBoolean()) return;
+        BooleanSupplier active = () -> permit.getAsBoolean() && current.getAsBoolean();
         long queuedAt = MediaDiagnostics.now();
         List<MessageStore.Preview> text = new ArrayList<>(previews.size());
         List<MessageStore.Preview> attachments = new ArrayList<>();
@@ -35,10 +37,10 @@ final class NotificationCapture {
             text.add(preview.mediaPath == null ? preview : preview.withMedia(null,
                     preview.mediaMime == null ? "application/octet-stream" : preview.mediaMime));
         }
-        CaptureService.STORAGE.execute(() -> saveText(app, text, current, queuedAt));
+        CaptureService.STORAGE.execute(() -> saveText(app, text, active, queuedAt));
         attachments.sort(Comparator.comparingLong((MessageStore.Preview row) -> row.messageTime).reversed());
         for (MessageStore.Preview preview : attachments) {
-            if (SLOTS.tryAcquire()) COPIES.execute(() -> stage(app, preview, current, queuedAt));
+            if (SLOTS.tryAcquire()) COPIES.execute(() -> stage(app, preview, active, queuedAt));
             else MediaDiagnostics.report(NOTIFICATION, QUEUE_FULL, queuedAt, MediaDiagnostics.now());
         }
     }
@@ -50,7 +52,7 @@ final class NotificationCapture {
             if (!current.getAsBoolean()) return;
             MessageStore store = MessageStore.get(context);
             store.recoverMedia(false);
-            if (current.getAsBoolean() && store.save(previews)) signal(context);
+            if (current.getAsBoolean() && store.save(previews)) UiUpdates.changed();
         } catch (RuntimeException failure) {
             MediaDiagnostics.report(NOTIFICATION, STORAGE_ERROR, queuedAt, startedAt);
         }
@@ -116,7 +118,7 @@ final class NotificationCapture {
             boolean changed = store.save(Collections.singletonList(
                     staged.withMedia(target.getAbsolutePath(), staged.mediaMime)));
             target = null;
-            if (changed) signal(context);
+            if (changed) UiUpdates.changed();
         } catch (RuntimeException failure) {
             MediaDiagnostics.report(NOTIFICATION, STORAGE_ERROR, queuedAt, startedAt);
         } finally {
@@ -126,7 +128,4 @@ final class NotificationCapture {
         }
     }
 
-    private static void signal(Context context) {
-        context.sendBroadcast(new Intent(CaptureService.CHANGED).setPackage(context.getPackageName()));
-    }
 }

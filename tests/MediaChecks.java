@@ -10,6 +10,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public final class MediaChecks {
     public static void main(String[] args) throws Exception {
+        String providerDetail = "content://fixture/private-name";
+        check(!ChatImport.userError(new IOException(providerDetail)).contains(providerDetail),
+                "Provider error leaked its message");
+        check(!ChatImport.userError(new SecurityException(providerDetail)).contains(providerDetail),
+                "Provider denial leaked its message");
+        check(ChatImport.userError(new ChatImport.SizeLimitExceeded()).contains("size limit"),
+                "App-owned validation reason was lost");
         byte[] payload = new byte[9000];
         Arrays.fill(payload, (byte) 0x42);
         ByteArrayOutputStream output = new ByteArrayOutputStream();

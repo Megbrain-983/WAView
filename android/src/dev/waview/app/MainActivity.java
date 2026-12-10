@@ -3,11 +3,8 @@ package dev.waview.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
-import android.content.BroadcastReceiver;
 import android.content.ComponentName;
-import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -42,11 +39,7 @@ public final class MainActivity extends Activity {
     private boolean resumed;
     private String pendingMediaPath;
 
-    private final BroadcastReceiver changed = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) {
-            dashboard.refresh();
-        }
-    };
+    private final Runnable changed = () -> dashboard.refresh();
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -96,12 +89,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
-        IntentFilter filter = new IntentFilter(CaptureService.CHANGED);
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(changed, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(changed, filter);
-        }
+        UiUpdates.subscribe(changed);
         CaptureService.STORAGE.execute(() -> {
             MessageStore.get(this).recoverMedia(false);
             StorageRetention.ensureJob(this);
@@ -115,7 +103,7 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         resumed = false;
         dashboard.stop();
-        unregisterReceiver(changed);
+        UiUpdates.unsubscribe(changed);
         super.onPause();
     }
 
@@ -126,6 +114,40 @@ public final class MainActivity extends Activity {
 
     void notificationAccess() {
         startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+    }
+
+    void revokeNotificationAccess() {
+        Intent detail = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                        new ComponentName(this, CaptureService.class).flattenToString());
+        try {
+            startActivity(detail);
+        } catch (android.content.ActivityNotFoundException failure) {
+            notificationAccess();
+        }
+    }
+
+    void toggleCapturePause() {
+        boolean pause = !CapturePrivacy.paused(this);
+        CaptureService.STORAGE.execute(() -> {
+            if (!CapturePrivacy.setPaused(this, pause)) {
+                runOnUiThread(() -> toast("Could not save the capture setting"));
+                return;
+            }
+            if (!pause) checkArchive();
+        });
+    }
+
+    void showPrivacyInformation() {
+        new AlertDialog.Builder(this)
+                .setTitle("Privacy")
+                .setMessage("WAView saves WhatsApp previews and copies on this device. "
+                        + "Pause capture to stop automatic saving. Use Android settings to revoke "
+                        + "notification access, or Media archive to revoke access to the chosen folder.\n\n"
+                        + "Existing history stays available when capture is paused or access is revoked. "
+                        + "Use Clear data to remove WAView's saved history and copies.")
+                .setPositiveButton("Done", null)
+                .show();
     }
 
     void chooseAppearance() {
@@ -163,8 +185,9 @@ public final class MainActivity extends Activity {
     }
 
     private void checkArchive() {
-        if (!MediaArchive.configured(this)) return;
+        if (!MediaArchive.configured(this) || CapturePrivacy.paused(this)) return;
         CaptureService.STORAGE.execute(() -> {
+            if (CapturePrivacy.paused(this)) return;
             MediaArchive.ensureJob(this);
             MediaArchive.request(this, 0, null);
         });
@@ -173,6 +196,7 @@ public final class MainActivity extends Activity {
     String archiveSummary() {
         SharedPreferences settings = MediaArchive.settings(this);
         if (!MediaArchive.configured(this)) return "Archive off";
+        if (CapturePrivacy.paused(this)) return "Archive paused";
         if (settings.getBoolean("access_lost", false)) return "Archive paused · folder access lost";
         return settings.getBoolean("ready", false) ? "Archive active" : "Preparing media archive";
     }
@@ -205,10 +229,12 @@ public final class MainActivity extends Activity {
     void showArchiveSettings() {
         SharedPreferences settings = MediaArchive.settings(this);
         boolean configured = MediaArchive.configured(this);
+        boolean paused = CapturePrivacy.paused(this);
         String message = "Choose the WhatsApp Media folder. WAView copies new photos and videos "
                 + "downloaded there. Older files are skipped.";
         if (configured) {
-            message = settings.getBoolean("access_lost", false) ? "Archive paused"
+            message = paused ? "Capture is paused. Resume capture in Settings to check the folder."
+                    : settings.getBoolean("access_lost", false) ? "Archive paused · folder access lost"
                     : settings.getBoolean("ready", false) ? "Archive active" : "Preparing media archive";
             long lastCheck = settings.getLong("last_check", 0);
             if (lastCheck > 0) {
@@ -225,15 +251,21 @@ public final class MainActivity extends Activity {
                 .setMessage(message)
                 .setPositiveButton("Choose folder", (ignored, which) -> chooseArchiveFolder());
         if (configured) {
-            dialog.setNegativeButton("Turn off", (ignored, which) ->
+            dialog.setNegativeButton("Revoke folder access", (ignored, which) ->
                     CaptureService.STORAGE.execute(() -> {
-                        MediaArchive.disable(this);
-                        runOnUiThread(() -> toast("Media archive turned off"));
+                        try {
+                            MediaArchive.disable(this);
+                            runOnUiThread(() -> toast("Archive folder access revoked"));
+                        } catch (RuntimeException failure) {
+                            runOnUiThread(() -> toast("Could not finish turning off the media archive"));
+                        }
                     }));
-            dialog.setNeutralButton("Check now", (ignored, which) ->
-                    MediaArchive.request(this, 0, () -> runOnUiThread(() -> {
-                        if (!isFinishing() && !isDestroyed() && resumed) showArchiveSettings();
-                    })));
+            if (!paused) {
+                dialog.setNeutralButton("Check now", (ignored, which) ->
+                        MediaArchive.request(this, 0, () -> runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed() && resumed) showArchiveSettings();
+                        })));
+            }
         } else {
             dialog.setNegativeButton("Close", null);
         }
@@ -323,7 +355,8 @@ public final class MainActivity extends Activity {
             CaptureService.STORAGE.execute(() -> {
                 try {
                     MediaArchive.enable(this, uri);
-                    runOnUiThread(() -> toast("Checking the media folder"));
+                    runOnUiThread(() -> toast(CapturePrivacy.paused(this)
+                            ? "Folder selected. Resume capture to start archiving." : "Checking the media folder"));
                 } catch (SecurityException failure) {
                     runOnUiThread(() -> toast("Android did not grant access to that folder"));
                 }
@@ -346,7 +379,7 @@ public final class MainActivity extends Activity {
                         dashboard.refresh();
                     });
                 } catch (Exception failure) {
-                    runOnUiThread(() -> toast("Import failed: " + failure.getMessage()));
+                    runOnUiThread(() -> toast(ChatImport.userError(failure)));
                 }
             });
             return;

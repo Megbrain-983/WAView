@@ -149,10 +149,10 @@ final class SetupCheck {
         return button;
     }
 
-    void refresh(boolean granted, boolean connected) {
+    void refresh(boolean granted, boolean connected, boolean paused) {
         if (screen == null) return;
-        captureReady = granted && connected;
-        captureStatus.setText(captureStatus(granted, connected));
+        captureReady = !paused && granted && connected;
+        captureStatus.setText(captureStatus(granted, connected, paused));
         enableAccess.setVisibility(granted ? View.GONE : View.VISIBLE);
         startText.setEnabled(captureReady);
 
@@ -162,7 +162,7 @@ final class SetupCheck {
         boolean verifyText = textTime != 0 && !textPassed;
         CaptureService.STORAGE.execute(() -> {
             try {
-                ArchiveStatus archive = readArchiveStatus();
+                ArchiveStatus archive = readArchiveStatus(paused);
                 MessageStore store = MessageStore.get(activity);
                 boolean match = verifyText && store.setupTextCaptured(textTime, testPhrase);
                 boolean photoSaved = confirmed != null && store.setupPhotoAvailable(photoTime, confirmed);
@@ -192,7 +192,8 @@ final class SetupCheck {
         return screen != null && request == generation && !activity.isDestroyed();
     }
 
-    static String captureStatus(boolean granted, boolean connected) {
+    static String captureStatus(boolean granted, boolean connected, boolean paused) {
+        if (paused) return "Capture paused";
         if (!granted) return "Notification access is off.";
         return connected ? "Capture active" : "Notification access is on. Waiting for Android to connect.";
     }
@@ -203,7 +204,7 @@ final class SetupCheck {
         return ready ? "Archive active" : "Preparing media archive";
     }
 
-    private ArchiveStatus readArchiveStatus() {
+    private ArchiveStatus readArchiveStatus(boolean paused) {
         SharedPreferences settings = MediaArchive.settings(activity);
         String folder = settings.getString("tree", null);
         boolean configured = folder != null;
@@ -219,8 +220,8 @@ final class SetupCheck {
         }
         String detail = last > 0 ? "Last successful check: " + Dashboard.date(last) : "No successful check yet.";
         if (!issue.isEmpty()) detail += "\n" + issue;
-        return new ArchiveStatus(archiveStatus(configured, grant, ready, accessLost),
-                detail, grant, grant && ready && !accessLost);
+        return new ArchiveStatus(configured && paused ? "Archive paused" : archiveStatus(configured, grant, ready, accessLost),
+                detail, grant && !paused, grant && ready && !accessLost && !paused);
     }
 
     private void showArchiveStatus(ArchiveStatus status) {

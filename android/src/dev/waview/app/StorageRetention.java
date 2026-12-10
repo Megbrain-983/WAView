@@ -4,7 +4,6 @@ import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
 
 import java.io.IOException;
@@ -82,7 +81,7 @@ final class StorageRetention {
             preferences(context).edit().putLong("last_run", now).apply();
             return result;
         } finally {
-            context.sendBroadcast(new Intent(CaptureService.CHANGED).setPackage(context.getPackageName()));
+            UiUpdates.changed();
         }
     }
 }

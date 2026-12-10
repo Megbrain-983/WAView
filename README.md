@@ -26,6 +26,9 @@ Notification access is a sensitive permission. The service filters incoming even
 to WhatsApp and WhatsApp Business package names before extracting anything.
 The APK has no INTERNET permission. Data lives in private app storage.
 The app has explicit Export and Clear buttons.
+Use **Settings → Privacy** to pause capture or open Android's notification
+access controls. See the [privacy policy](PRIVACY.md) and
+[threat model](docs/THREAT_MODEL.md).
 
 ## Behavior and limits
 
@@ -192,7 +195,7 @@ from a consenting contact, wait until both appear in the archive, then delete
 the messages for everyone and use **Save media** to verify the copies open.
 Check that repeat scans and a reboot do not duplicate files. Revoke folder
 access and verify the dialog reports it, then grant access to the same folder
-and check that archiving resumes. Turn off the archive and confirm that prior
+and check that archiving resumes. Revoke folder access and confirm that prior
 copies remain. Exercise **Clear** on a test installation where history can be
 discarded.
 

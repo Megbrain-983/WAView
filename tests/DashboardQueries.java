@@ -19,9 +19,10 @@ public final class DashboardQueries {
         System.out.println(MessageStore.attachmentsSql(MessageStore.AttachmentType.ALL, true));
         System.out.println(MessageStore.CHAT_INDEX);
         System.out.println(MessageStore.MEDIA_INDEX);
-        check(SetupCheck.captureStatus(false, true).equals("Notification access is off."));
-        check(SetupCheck.captureStatus(true, false).contains("Waiting"));
-        check(SetupCheck.captureStatus(true, true).equals("Capture active"));
+        check(SetupCheck.captureStatus(false, true, false).equals("Notification access is off."));
+        check(SetupCheck.captureStatus(true, false, false).contains("Waiting"));
+        check(SetupCheck.captureStatus(true, true, false).equals("Capture active"));
+        check(SetupCheck.captureStatus(true, true, true).equals("Capture paused"));
         check(SetupCheck.archiveStatus(false, false, false, false).equals("Archive off"));
         check(SetupCheck.archiveStatus(true, false, true, false).contains("access lost"));
         check(SetupCheck.archiveStatus(true, true, true, true).contains("access lost"));

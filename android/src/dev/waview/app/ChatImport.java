@@ -64,6 +64,24 @@ final class ChatImport {
 
     private ChatImport() {}
 
+    static String userError(Exception failure) {
+        if (failure instanceof ImportProblem || failure instanceof SizeLimitExceeded) {
+            return "Import failed. " + failure.getMessage();
+        }
+        if (failure instanceof SecurityException) return "WAView could not access the selected ZIP.";
+        return "Could not import the ZIP. Check that it is a readable WhatsApp chat export.";
+    }
+
+    private static final class ImportProblem extends IOException {
+        ImportProblem(String message) {
+            super(message);
+        }
+
+        ImportProblem(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
     static Result read(Context context, Uri uri) throws Exception {
         MessageStore store = MessageStore.get(context);
         store.recoverMedia(false);
@@ -73,7 +91,7 @@ final class ChatImport {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (InputStream source = context.getContentResolver().openInputStream(uri)) {
-                if (source == null) throw new IOException("Cannot open ZIP");
+                if (source == null) throw new ImportProblem("Cannot open ZIP");
                 try (OutputStream output = new FileOutputStream(archive)) {
                     copy(new DigestInputStream(source, digest), output, TOTAL_LIMIT);
                 }
@@ -95,7 +113,7 @@ final class ChatImport {
                 String dateOrder = new String(android.text.format.DateFormat.getDateFormatOrder(context));
                 boolean monthFirst = dateOrder.indexOf('M') < dateOrder.indexOf('d');
                 List<Parsed> parsed = parse(readText(zip, transcript), monthFirst);
-                if (parsed.isEmpty()) throw new IOException("No readable chat messages found");
+                if (parsed.isEmpty()) throw new ImportProblem("No readable chat messages found");
 
                 Map<String, File> copied = new HashMap<>();
                 File mediaDir = new File(context.getFilesDir(), "media");
@@ -120,7 +138,7 @@ final class ChatImport {
                         file = copied.get(name);
                         if (file == null) {
                             if (!mediaDir.isDirectory() && !mediaDir.mkdirs()) {
-                                throw new IOException("Cannot create media storage");
+                                throw new ImportProblem("Cannot create media storage");
                             }
                             file = File.createTempFile("media-", ".bin", mediaDir);
                             created.add(file);
@@ -136,13 +154,13 @@ final class ChatImport {
                         missing++;
                         mime = "application/octet-stream";
                     }
-                    if (repair && file == null) throw new IOException("Could not restore an imported attachment");
+                    if (repair && file == null) throw new ImportProblem("Could not restore an imported attachment");
                     rows.add(new MessageStore.Preview(rowKey, "import", chat,
                             item.sender, body, item.time, importedAt,
                             file == null ? null : file.getAbsolutePath(), mime, "import"));
                 }
             }
-            if (repair && rows.size() != damaged.size()) throw new IOException("Could not match the original import");
+            if (repair && rows.size() != damaged.size()) throw new ImportProblem("Could not match the original import");
             store.saveImported(rows, repair);
             saved = true;
             return new Result(repair ? 0 : rows.size(), missing, repair ? rows.size() : 0);
@@ -155,7 +173,7 @@ final class ChatImport {
     }
 
     private static Map<String, ZipEntry> entries(ZipFile zip) throws IOException {
-        if (zip.size() > MAX_ENTRIES) throw new IOException("Too many ZIP entries");
+        if (zip.size() > MAX_ENTRIES) throw new ImportProblem("Too many ZIP entries");
         Map<String, ZipEntry> files = new HashMap<>();
         long total = 0;
         for (Enumeration<? extends ZipEntry> entries = zip.entries(); entries.hasMoreElements();) {
@@ -163,15 +181,15 @@ final class ChatImport {
             String path = entry.getName();
             if (path.startsWith("/") || path.contains("\\") || path.indexOf(':') >= 0
                     || ("/" + path + "/").contains("/../")) {
-                throw new IOException("ZIP contains an unsafe path");
+                throw new ImportProblem("ZIP contains an unsafe path");
             }
             long size = entry.getSize();
             if (size < 0 || size > FILE_LIMIT || (total += size) > TOTAL_LIMIT) {
-                throw new IOException("ZIP exceeds import limits");
+                throw new ImportProblem("ZIP exceeds import limits");
             }
             if (entry.isDirectory() || path.startsWith("__MACOSX/")) continue;
             String name = path.substring(path.lastIndexOf('/') + 1);
-            if (files.put(name, entry) != null) throw new IOException("ZIP contains duplicate filenames");
+            if (files.put(name, entry) != null) throw new ImportProblem("ZIP contains duplicate filenames");
         }
         return files;
     }
@@ -186,18 +204,18 @@ final class ChatImport {
             textFiles++;
             onlyText = file.getValue();
             if (name.equals("_chat.txt") || name.startsWith("whatsapp chat")) {
-                if (preferred != null) throw new IOException("ZIP contains multiple chat transcripts");
+                if (preferred != null) throw new ImportProblem("ZIP contains multiple chat transcripts");
                 preferred = file.getValue();
             }
         }
         if (preferred != null) return preferred;
         if (textFiles == 1) return onlyText;
-        throw new IOException(textFiles == 0 ? "ZIP has no chat transcript"
+        throw new ImportProblem(textFiles == 0 ? "ZIP has no chat transcript"
                 : "Could not identify a single chat transcript");
     }
 
     private static String readText(ZipFile zip, ZipEntry entry) throws IOException {
-        if (entry.getSize() > TEXT_LIMIT) throw new IOException("Chat transcript exceeds import limit");
+        if (entry.getSize() > TEXT_LIMIT) throw new ImportProblem("Chat transcript exceeds import limit");
         ByteArrayOutputStream text = new ByteArrayOutputStream((int) entry.getSize());
         copyEntry(zip, entry, text, TEXT_LIMIT);
         return text.toString("UTF-8");
@@ -209,7 +227,7 @@ final class ChatImport {
             int expected = (int) entry.getSize();
             if (copy(input, output, Math.min(limit, expected)) != expected
                     || input.getChecksum().getValue() != entry.getCrc()) {
-                throw new IOException("ZIP contains a damaged file");
+                throw new ImportProblem("ZIP contains a damaged file");
             }
         }
     }
@@ -256,10 +274,10 @@ final class ChatImport {
                     current = new Parsed(match, colon > 0 ? body.substring(0, colon) : "WhatsApp",
                             colon > 0 ? body.substring(colon + 2) : body);
                     rows.add(current);
-                    if (rows.size() > MAX_MESSAGES) throw new IOException("Too many chat messages");
+                    if (rows.size() > MAX_MESSAGES) throw new ImportProblem("Too many chat messages");
                 } else if (current != null) {
                     if (current.body.length() + line.length() + 1 > MAX_BODY) {
-                        throw new IOException("Chat message exceeds size limit");
+                        throw new ImportProblem("Chat message exceeds size limit");
                     }
                     current.body.append('\n').append(line);
                 }
@@ -308,14 +326,14 @@ final class ChatImport {
         long time;
 
         Parsed(Matcher match, String sender, String body) throws IOException {
-            if (body.length() > MAX_BODY) throw new IOException("Chat message exceeds size limit");
+            if (body.length() > MAX_BODY) throw new ImportProblem("Chat message exceeds size limit");
             a = match.group(1);
             b = match.group(2);
             c = match.group(3);
             int clockHour = Integer.parseInt(match.group(4));
             String half = match.group(7);
             if (half != null && (clockHour < 1 || clockHour > 12)) {
-                throw new IOException("Invalid time in chat transcript");
+                throw new ImportProblem("Invalid time in chat transcript");
             }
             hour = half == null ? clockHour : clockHour % 12 + ("PM".equalsIgnoreCase(half) ? 12 : 0);
             minute = Integer.parseInt(match.group(5));
@@ -334,7 +352,7 @@ final class ChatImport {
                 time = LocalDateTime.of(year, month, day, hour, minute, second)
                         .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
             } catch (DateTimeException failure) {
-                throw new IOException("Invalid date or time in chat transcript", failure);
+                throw new ImportProblem("Invalid date or time in chat transcript", failure);
             }
         }
     }

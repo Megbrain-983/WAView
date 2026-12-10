@@ -52,13 +52,13 @@ final class Dashboard {
     private int page = HOME;
     private int setupOrigin = HOME;
     private int generation;
-    private boolean active, granted, ready, restoring, imeVisible;
+    private boolean active, granted, ready, paused, restoring, imeVisible;
     private ListView list;
     private ScrollView settingsScroll;
     private TextView captureTitle, captureDetail, emptyTitle, emptyDetail, storage, archiveState;
     private Button enableAccess, emptyAction, more;
-    private Button retention;
-    private View captureDot, captureCard, accessDivider;
+    private Button retention, pauseAction, revokeAccess;
+    private View captureDot, captureCard, accessDivider, revokeDivider;
     private TextView homeHeading, searchSummary, homeStats;
     private TextView mediaSummary;
     private LinearLayout empty;
@@ -255,6 +255,8 @@ final class Dashboard {
         captureTitle = captureDetail = null;
         captureDot = captureCard = null;
         accessDivider = null;
+        pauseAction = revokeAccess = null;
+        revokeDivider = null;
         enableAccess = emptyAction = null;
         homeStats = null;
         searchArea.setVisibility(page == HOME ? View.VISIBLE : View.GONE);
@@ -523,6 +525,15 @@ final class Dashboard {
         ui.pad(archiveState, 12, 0, 12, 10);
         capture.addView(archiveState);
 
+        section(content, "Privacy", null);
+        LinearLayout privacy = settingsCard(content);
+        pauseAction = action(privacy, "", activity::toggleCapturePause);
+        revokeDivider = ui.divider();
+        privacy.addView(revokeDivider);
+        revokeAccess = action(privacy, "Revoke notification access", activity::revokeNotificationAccess);
+        privacy.addView(ui.divider());
+        action(privacy, "Privacy information", activity::showPrivacyInformation);
+
         section(content, "Import and export", null);
         LinearLayout transfer = settingsCard(content);
         action(transfer, "Import ZIP", activity::chooseImport);
@@ -571,20 +582,26 @@ final class Dashboard {
 
     void setCapture(boolean granted, boolean connected) {
         this.granted = granted;
-        ready = granted && connected;
+        paused = CapturePrivacy.paused(activity);
+        ready = !paused && granted && connected;
         if (page == SETUP) {
-            setupCheck.refresh(granted, connected);
+            setupCheck.refresh(granted, connected, paused);
             return;
         }
         if (captureTitle == null) return;
         if (captureDot != null) captureDot.setBackground(ui.shape(ready ? ui.palette.accent : ui.palette.muted, 6, false));
-        captureTitle.setText(ready ? "Capture active" : granted ? "Waiting for Android" : "Notification access required");
-        captureDetail.setText(ready ? "New notification previews are saved on this device."
+        captureTitle.setText(paused ? "Capture paused"
+                : ready ? "Capture active" : granted ? "Waiting for Android" : "Notification access required");
+        captureDetail.setText(paused ? "Automatic notification capture and media archive are paused."
+                : ready ? "New notification previews are saved on this device."
                 : granted ? "Notification access is enabled. The listener is still connecting."
                 : "Allow notification access to save WhatsApp previews.");
         int accessVisibility = granted ? View.GONE : View.VISIBLE;
         if (enableAccess != null) enableAccess.setVisibility(accessVisibility);
         if (accessDivider != null) accessDivider.setVisibility(accessVisibility);
+        if (pauseAction != null) pauseAction.setText(paused ? "Resume capture" : "Pause capture");
+        if (revokeAccess != null) revokeAccess.setVisibility(granted ? View.VISIBLE : View.GONE);
+        if (revokeDivider != null) revokeDivider.setVisibility(granted ? View.VISIBLE : View.GONE);
     }
 
     void refresh() {
@@ -700,7 +717,9 @@ final class Dashboard {
         if (visible.isEmpty()) {
             boolean offerAccess = !searching && !granted;
             empty(searching ? "No matching previews" : "No saved conversations",
-                    searching ? "Try a different chat, sender or message." : ready
+                    searching ? "Try a different chat, sender or message."
+                            : paused ? "Resume capture in Settings to save new previews."
+                            : ready
                             ? "New WhatsApp notification previews will appear here."
                             : "Saved previews will appear here after capture begins.",
                     offerAccess ? "Enable access" : null,

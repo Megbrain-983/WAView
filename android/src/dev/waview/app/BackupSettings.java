@@ -2,7 +2,6 @@ package dev.waview.app;
 
 import android.app.AlertDialog;
 import android.content.DialogInterface;
-import android.content.Intent;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.text.InputFilter;
@@ -93,7 +92,7 @@ final class BackupSettings {
                 InputStream source = activity.getContentResolver().openInputStream(document);
                 if (source == null) throw new IOException("Document unavailable");
                 rows = EncryptedBackup.restore(activity, source, secret);
-                activity.sendBroadcast(new Intent(CaptureService.CHANGED).setPackage(activity.getPackageName()));
+                UiUpdates.changed();
             } else {
                 try (OutputStream output = activity.getContentResolver().openOutputStream(document, "wt")) {
                     if (output == null) throw new IOException("Document unavailable");
