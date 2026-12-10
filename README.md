@@ -129,6 +129,10 @@ captures independently.
 
 ## Verification
 
+See the [implementation roadmap](docs/IMPLEMENTATION_PLAN.md) and the
+[media reliability baseline](docs/MEDIA_BASELINE.md) for test coverage,
+the isolated Android probe, and remaining phone checks.
+
 The build uses Android API 35 and verifies the signed package with apksigner.
 Run `bash tests/check-media.sh` to check the copy limit and detect missing or empty
 attachment files without a phone, and verify the viewer's file and image limits.

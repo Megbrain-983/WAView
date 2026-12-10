@@ -32,6 +32,9 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
+import static dev.waview.app.MediaDiagnostics.Outcome.*;
+import static dev.waview.app.MediaDiagnostics.Source.ARCHIVE;
+
 final class MediaArchive {
     static final int FILE_LIMIT = 100 * 1024 * 1024;
     static final long QUOTA = 1024L * 1024 * 1024;
@@ -118,10 +121,11 @@ final class MediaArchive {
         if (pending != null && pending.getDelay(TimeUnit.MILLISECONDS) <= delayMillis) return;
         if (pending != null) pending.cancel(false);
         long id = ++requestId;
-        pending = WORKER.schedule(() -> runPending(app, id), delayMillis, TimeUnit.MILLISECONDS);
+        long queuedAt = MediaDiagnostics.now();
+        pending = WORKER.schedule(() -> runPending(app, id, queuedAt), delayMillis, TimeUnit.MILLISECONDS);
     }
 
-    private static void runPending(Context context, long id) {
+    private static void runPending(Context context, long id, long queuedAt) {
         List<Runnable> callbacks;
         synchronized (MediaArchive.class) {
             if (id != requestId) return;
@@ -130,13 +134,13 @@ final class MediaArchive {
             completions.clear();
         }
         try {
-            scan(context);
+            scan(context, queuedAt, MediaDiagnostics.now());
         } finally {
             for (Runnable callback : callbacks) callback.run();
         }
     }
 
-    private static void scan(Context context) {
+    private static void scan(Context context, long queuedAt, long startedAt) {
         SharedPreferences preferences = settings(context);
         String treeString = preferences.getString("tree", null);
         if (treeString == null) return;
@@ -157,10 +161,13 @@ final class MediaArchive {
                             .putLong("last_check", System.currentTimeMillis()).commit();
                     signal(context);
                 }).get();
+                MediaDiagnostics.report(ARCHIVE, current(context, session) ? BASELINE_READY : CANCELLED,
+                        queuedAt, startedAt);
                 return;
             }
-            archiveNewFiles(context, tree, session, entries);
+            archiveNewFiles(context, tree, session, entries, queuedAt, startedAt);
         } catch (WrongFolder failure) {
+            MediaDiagnostics.report(ARCHIVE, WRONG_FOLDER, queuedAt, startedAt);
             CaptureService.STORAGE.execute(() -> {
                 if (!current(context, session)) return;
                 disable(context);
@@ -168,10 +175,13 @@ final class MediaArchive {
                 signal(context);
             });
         } catch (SecurityException failure) {
+            MediaDiagnostics.report(ARCHIVE, ACCESS_DENIED, queuedAt, startedAt);
             status(context, session, "Folder access lost. Choose the folder again.", false, true);
         } catch (InterruptedException failure) {
+            MediaDiagnostics.report(ARCHIVE, CANCELLED, queuedAt, startedAt);
             Thread.currentThread().interrupt();
         } catch (IOException | ExecutionException | RuntimeException failure) {
+            MediaDiagnostics.report(ARCHIVE, IO_ERROR, queuedAt, startedAt);
             status(context, session, "Could not check the media folder. WAView will retry.", false, false);
         }
     }
@@ -245,7 +255,8 @@ final class MediaArchive {
         }
     }
 
-    private static void archiveNewFiles(Context context, Uri tree, String session, List<Entry> files)
+    private static void archiveNewFiles(Context context, Uri tree, String session, List<Entry> files,
+                                        long queuedAt, long startedAt)
             throws IOException, InterruptedException, ExecutionException {
         MessageStore store = MessageStore.get(context);
         Set<String> archived = store.archivedKeys();
@@ -263,14 +274,19 @@ final class MediaArchive {
         }
 
         for (Entry file : files) {
-            if (Thread.currentThread().isInterrupted() || !current(context, session)) return;
+            if (Thread.currentThread().isInterrupted() || !current(context, session)) {
+                MediaDiagnostics.report(ARCHIVE, CANCELLED, queuedAt, startedAt);
+                return;
+            }
             String key = key(tree.toString(), file.id);
             if (known.contains(key)) continue;
             if (file.size > FILE_LIMIT) {
+                MediaDiagnostics.report(ARCHIVE, SIZE_LIMIT, queuedAt, startedAt);
                 tooLarge++;
                 continue;
             }
             if (remaining <= 0 || file.size > remaining) {
+                MediaDiagnostics.report(ARCHIVE, QUOTA_REACHED, queuedAt, startedAt);
                 quotaReached = true;
                 continue;
             }
@@ -281,24 +297,36 @@ final class MediaArchive {
                 long bytes;
                 try (InputStream input = resolver.openInputStream(source);
                      OutputStream output = new FileOutputStream(staged)) {
-                    if (input == null) throw new IOException("File unavailable");
+                    if (input == null) throw new CopyRejected(NO_STREAM);
                     bytes = copyComplete(input, output, file.size, (int) Math.min(FILE_LIMIT, remaining));
                 }
                 Entry after = stat(resolver, source);
-                if (after.size != file.size || after.modified != file.modified) {
-                    throw new IOException("File is still changing");
-                }
+                verifyStable(file.size, file.modified, after.size, after.modified);
                 if (!CaptureService.STORAGE.submit(
-                        () -> commit(context, session, key, file, staged)).get()) return;
+                        () -> commit(context, session, key, file, staged)).get()) {
+                    MediaDiagnostics.report(ARCHIVE, CANCELLED, queuedAt, startedAt);
+                    return;
+                }
+                MediaDiagnostics.report(ARCHIVE, COPIED, queuedAt, startedAt);
                 remaining -= bytes;
                 known.add(key);
             } catch (ChatImport.SizeLimitExceeded failure) {
-                if (remaining < FILE_LIMIT) quotaReached = true;
-                else tooLarge++;
+                if (remaining < FILE_LIMIT) {
+                    quotaReached = true;
+                    MediaDiagnostics.report(ARCHIVE, QUOTA_REACHED, queuedAt, startedAt);
+                } else {
+                    tooLarge++;
+                    MediaDiagnostics.report(ARCHIVE, SIZE_LIMIT, queuedAt, startedAt);
+                }
             } catch (SecurityException failure) {
                 if (!hasReadGrant(context.getContentResolver(), tree)) throw failure;
+                MediaDiagnostics.report(ARCHIVE, ACCESS_DENIED, queuedAt, startedAt);
+                failed++;
+            } catch (CopyRejected failure) {
+                MediaDiagnostics.report(ARCHIVE, failure.outcome, queuedAt, startedAt);
                 failed++;
             } catch (IOException failure) {
+                MediaDiagnostics.report(ARCHIVE, IO_ERROR, queuedAt, startedAt);
                 failed++;
             } finally {
                 staged.delete();
@@ -313,10 +341,22 @@ final class MediaArchive {
     static int copyComplete(InputStream input, OutputStream output, long expected, int limit)
             throws IOException {
         int bytes = ChatImport.copy(input, output, limit);
-        if (bytes == 0 || (expected >= 0 && bytes != expected)) {
-            throw new IOException("Incomplete attachment");
-        }
+        if (bytes == 0) throw new CopyRejected(EMPTY);
+        if (expected >= 0 && bytes != expected) throw new CopyRejected(CHANGED);
         return bytes;
+    }
+
+    static void verifyStable(long size, long modified, long afterSize, long afterModified)
+            throws CopyRejected {
+        if (afterSize != size || afterModified != modified) throw new CopyRejected(CHANGED);
+    }
+
+    static final class CopyRejected extends IOException {
+        final MediaDiagnostics.Outcome outcome;
+
+        CopyRejected(MediaDiagnostics.Outcome outcome) {
+            this.outcome = outcome;
+        }
     }
 
     private static boolean commit(Context context, String session, String key, Entry entry, File staged)

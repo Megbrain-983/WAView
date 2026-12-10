@@ -2,6 +2,7 @@ package dev.waview.app;
 
 import android.app.Notification;
 import android.app.Person;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
@@ -21,6 +22,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+
+import static dev.waview.app.MediaDiagnostics.Outcome.*;
+import static dev.waview.app.MediaDiagnostics.Source.NOTIFICATION;
 
 public final class CaptureService extends NotificationListenerService {
     static final String CHANGED = "dev.waview.app.PREVIEWS_CHANGED";
@@ -78,14 +82,20 @@ public final class CaptureService extends NotificationListenerService {
                 diagnostic("extracted rows=" + previews.size() + " uriCandidates=" + attachments);
             }
             if (!previews.isEmpty()) {
+                long queuedAt = MediaDiagnostics.now();
                 STORAGE.execute(() -> {
+                    long startedAt = MediaDiagnostics.now();
                     List<MessageStore.Preview> stored = new ArrayList<>();
                     boolean changed;
                     try {
                         MessageStore store = MessageStore.get(this);
                         for (MessageStore.Preview preview : previews) {
-                            if (preview.mediaPath == null || !store.hasSavedMedia(preview)) {
-                                stored.add(copyAttachment(preview));
+                            if (preview.mediaPath == null) {
+                                stored.add(preview);
+                            } else if (store.hasSavedMedia(preview)) {
+                                MediaDiagnostics.report(NOTIFICATION, ALREADY_SAVED, queuedAt, startedAt);
+                            } else {
+                                stored.add(copyAttachment(this, preview, queuedAt));
                             }
                         }
                         changed = !stored.isEmpty() && store.save(stored);
@@ -94,6 +104,7 @@ public final class CaptureService extends NotificationListenerService {
                             if (row.mediaPath != null) new File(row.mediaPath).delete();
                         }
                         Log.e("WAView", "Could not store a notification preview");
+                        MediaDiagnostics.report(NOTIFICATION, STORAGE_ERROR, queuedAt, startedAt);
                         return;
                     }
                     diagnostic("storage changed=" + changed);
@@ -105,7 +116,7 @@ public final class CaptureService extends NotificationListenerService {
         }
     }
 
-    private List<MessageStore.Preview> extract(StatusBarNotification posted) {
+    static List<MessageStore.Preview> extract(StatusBarNotification posted) {
         List<MessageStore.Preview> previews = new ArrayList<>();
         Notification notification = posted.getNotification();
         if (notification == null || notification.extras == null) {
@@ -164,6 +175,7 @@ public final class CaptureService extends NotificationListenerService {
                 previews.add(new MessageStore.Preview(key, posted.getPackageName(), chat,
                         sender.isEmpty() ? title : sender, body, timestamp, capturedAt,
                         dataUri == null ? null : dataUri.toString(), mime, "notification"));
+                if (dataUri == null && mime != null) reportOmittedUri();
             }
             return previews;
         }
@@ -176,67 +188,75 @@ public final class CaptureService extends NotificationListenerService {
             previews.add(new MessageStore.Preview(key, posted.getPackageName(), chat,
                     title, body, posted.getPostTime(), capturedAt));
         }
+        if (extras.containsKey(Notification.EXTRA_PICTURE)
+                || extras.containsKey(Notification.EXTRA_PICTURE_ICON)) reportOmittedUri();
         return previews;
+    }
+
+    private static void reportOmittedUri() {
+        long now = MediaDiagnostics.now();
+        MediaDiagnostics.report(NOTIFICATION, URI_OMITTED, now, now);
     }
 
     private static String text(CharSequence value) {
         return value == null ? "" : value.toString().trim();
     }
 
-    private MessageStore.Preview copyAttachment(MessageStore.Preview preview) {
+    static MessageStore.Preview copyAttachment(Context context, MessageStore.Preview preview, long queuedAt) {
         if (preview.mediaPath == null) return preview;
+        long startedAt = MediaDiagnostics.now();
         Uri uri = Uri.parse(preview.mediaPath);
         String declared = normalizeMime(preview.mediaMime);
         MessageStore.Preview unavailable = preview.withMedia(null, declared == null ? UNKNOWN_MIME : declared);
         if (!"content".equals(uri.getScheme())) {
-            diagnostic("copy skipped unsupported URI scheme");
+            MediaDiagnostics.report(NOTIFICATION, UNSUPPORTED_URI, queuedAt, startedAt);
             return unavailable;
         }
         File target = null;
-        boolean saved = false;
+        MediaDiagnostics.Outcome outcome = PROVIDER_ERROR;
         try {
             int bytes;
-            try (InputStream input = getContentResolver().openInputStream(uri)) {
+            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
                 if (input == null) {
-                    diagnostic("copy failed no stream");
+                    outcome = NO_STREAM;
                     return unavailable;
                 }
-                File dir = new File(getFilesDir(), "media");
+                File dir = new File(context.getFilesDir(), "media");
                 if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot create media storage");
                 target = File.createTempFile("media-", ".bin", dir);
                 try (FileOutputStream output = new FileOutputStream(target)) {
                     bytes = ChatImport.copy(input, output, ChatImport.FILE_LIMIT);
                 }
                 if (bytes == 0) {
-                    diagnostic("copy failed empty stream");
+                    outcome = EMPTY;
                     return unavailable;
                 }
             }
-            String mime = resolveMime(uri, target, declared);
-            diagnostic("copy completed bytes=" + bytes + " type=" + mediaLabel(mime));
+            String mime = resolveMime(context, uri, target, declared);
             MessageStore.Preview result = preview.withMedia(target.getAbsolutePath(), mime);
-            saved = true;
+            outcome = COPIED;
             return result;
         } catch (SecurityException failure) {
-            diagnostic("copy failed permission denied");
+            outcome = ACCESS_DENIED;
         } catch (FileNotFoundException failure) {
-            diagnostic("copy failed file or stream unavailable");
+            outcome = UNAVAILABLE;
         } catch (ChatImport.SizeLimitExceeded failure) {
-            diagnostic("copy failed size limit");
+            outcome = SIZE_LIMIT;
         } catch (IOException failure) {
-            diagnostic("copy failed I/O");
+            outcome = IO_ERROR;
         } catch (RuntimeException failure) {
-            diagnostic("copy failed provider or storage error");
+            outcome = PROVIDER_ERROR;
         } finally {
-            if (!saved && target != null) target.delete();
+            if (outcome != COPIED && target != null) target.delete();
+            MediaDiagnostics.report(NOTIFICATION, outcome, queuedAt, startedAt);
         }
         return unavailable;
     }
 
-    private String resolveMime(Uri uri, File target, String mime) {
+    private static String resolveMime(Context context, Uri uri, File target, String mime) {
         if (mime != null && !UNKNOWN_MIME.equals(mime)) return mime;
         try {
-            mime = normalizeMime(getContentResolver().getType(uri));
+            mime = normalizeMime(context.getContentResolver().getType(uri));
             if (mime != null && !UNKNOWN_MIME.equals(mime)) return mime;
         } catch (RuntimeException failure) {
             diagnostic("provider MIME lookup failed");

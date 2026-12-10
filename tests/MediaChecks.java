@@ -39,16 +39,30 @@ public final class MediaChecks {
         check(MediaArchive.copyComplete(new ByteArrayInputStream(payload), output,
                 payload.length, payload.length) == payload.length, "Complete archive copy was rejected");
         check(Arrays.equals(payload, output.toByteArray()), "Archive changed the media bytes");
+        MediaArchive.verifyStable(4, 10, 4, 10);
+        try {
+            MediaArchive.verifyStable(4, 10, 4, 11);
+            throw new AssertionError("Modified file was accepted");
+        } catch (MediaArchive.CopyRejected expected) {
+            check(expected.outcome == MediaDiagnostics.Outcome.CHANGED, "Wrong changing-file outcome");
+        }
+        check(MediaDiagnostics.format(MediaDiagnostics.Source.ARCHIVE, MediaDiagnostics.Outcome.CHANGED,
+                30, 10).equals("source=ARCHIVE outcome=CHANGED wait_ms=30 elapsed_ms=10"),
+                "Diagnostic records must contain only outcome and timing");
         try {
             MediaArchive.copyComplete(new ByteArrayInputStream(payload), new ByteArrayOutputStream(),
                     payload.length + 1L, payload.length + 1);
             throw new AssertionError("Incomplete archive copy was accepted");
-        } catch (IOException expected) {}
+        } catch (MediaArchive.CopyRejected expected) {
+            check(expected.outcome == MediaDiagnostics.Outcome.CHANGED, "Wrong incomplete-file outcome");
+        }
         try {
             MediaArchive.copyComplete(new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream(),
                     -1, payload.length);
             throw new AssertionError("Empty archive copy was accepted");
-        } catch (IOException expected) {}
+        } catch (MediaArchive.CopyRejected expected) {
+            check(expected.outcome == MediaDiagnostics.Outcome.EMPTY, "Wrong empty-file outcome");
+        }
         String key = MediaArchive.key("folder", "photo");
         check(key.equals(MediaArchive.key("folder", "photo")), "Repeat scans need stable keys");
         check(!key.equals(MediaArchive.key("other folder", "photo")), "Keys need to distinguish folders");

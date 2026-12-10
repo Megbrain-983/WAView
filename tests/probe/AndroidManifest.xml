@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.waview.probe">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+    <application android:label="WAView Media Probe" android:allowBackup="false">
+        <provider android:name="dev.waview.app.ProbeProvider"
+            android:authorities="dev.waview.probe.media" android:exported="false" />
+    </application>
+    <instrumentation android:name="dev.waview.app.MediaProbe"
+        android:targetPackage="dev.waview.probe" />
+</manifest>
