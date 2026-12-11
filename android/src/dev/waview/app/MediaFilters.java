@@ -19,11 +19,13 @@ final class MediaFilters {
     final LinearLayout view;
     private final Button typeButton, availabilityButton;
     private final Runnable changed;
+    private final CalmUi ui;
     private AttachmentType type;
     private Availability availability;
 
     MediaFilters(Context context, CalmUi ui, Bundle state, Runnable changed) {
         this.changed = changed;
+        this.ui = ui;
         type = AttachmentType.values()[selection(state, "media_type", TYPES.length)];
         availability = Availability.values()[selection(state, "media_availability", AVAILABILITY.length)];
         view = ui.row();
@@ -93,6 +95,9 @@ final class MediaFilters {
     private void updateLabels() {
         String typeLabel = TYPES[type.ordinal()];
         String availabilityLabel = AVAILABILITY[availability.ordinal()];
+        typeButton.setBackground(ui.tap(type == AttachmentType.ALL ? ui.palette.tint : ui.palette.selection, 24, false));
+        availabilityButton.setBackground(ui.tap(availability == Availability.ANY
+                ? ui.palette.tint : ui.palette.selection, 24, false));
         typeButton.setText(typeLabel);
         typeButton.setContentDescription("Media type, " + typeLabel);
         availabilityButton.setText(availabilityLabel);

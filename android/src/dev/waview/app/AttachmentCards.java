@@ -1,16 +1,26 @@
 package dev.waview.app;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.ThumbnailUtils;
 import android.util.LruCache;
+import android.util.Size;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
-import android.widget.Button;
+import android.widget.PopupMenu;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.io.File;
+import java.io.IOException;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Future;
@@ -59,59 +69,110 @@ final class AttachmentCards {
             this.mediaScreen = mediaScreen;
         }
 
-        @Override public int getCount() { return rows.size(); }
-        @Override public MessageStore.Preview getItem(int position) { return rows.get(position); }
+        @Override public int getCount() { return mediaScreen ? (rows.size() + 1) / 2 : rows.size(); }
+        @Override public MessageStore.Preview getItem(int position) {
+            return rows.get(mediaScreen ? position * 2 : position);
+        }
         @Override public long getItemId(int position) { return position; }
 
         @Override public View getView(int position, View recycled, ViewGroup parent) {
-            Card row = recycled instanceof Card ? (Card) recycled : new Card();
-            row.bind(getItem(position), mediaScreen);
+            if (mediaScreen) {
+                GridRow row = recycled instanceof GridRow ? (GridRow) recycled : new GridRow();
+                row.first.bind(getItem(position), null);
+                int next = position * 2 + 1;
+                row.second.setVisibility(next < rows.size() ? View.VISIBLE : View.INVISIBLE);
+                if (next < rows.size()) row.second.bind(rows.get(next), null);
+                else row.second.cancel();
+                return row;
+            }
+            Card row = recycled instanceof Card ? (Card) recycled : new Card(false);
+            MessageStore.Preview preview = getItem(position);
+            LocalDate day = day(preview.messageTime);
+            row.bind(preview, position == 0 || !day.equals(day(rows.get(position - 1).messageTime))
+                    ? android.text.format.DateUtils.formatDateTime(activity, preview.messageTime,
+                            android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_YEAR)
+                    : null);
             return row;
         }
     }
 
+    private static LocalDate day(long timestamp) {
+        return Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).toLocalDate();
+    }
+
+    private final class GridRow extends LinearLayout {
+        final Card first = new Card(true);
+        final Card second = new Card(true);
+
+        GridRow() {
+            super(activity);
+            setBaselineAligned(false);
+            LayoutParams left = new LayoutParams(0, -2, 1);
+            left.setMarginEnd(ui.dp(6));
+            addView(first, left);
+            addView(second, new LayoutParams(0, -2, 1));
+        }
+    }
+
     private final class Card extends LinearLayout {
-        final TextView title, body, stamp, state;
+        final boolean mediaScreen;
+        final TextView title, body, stamp, state, separator;
         final ImageView image;
-        final Button save, open;
+        final View actions;
         Future<?> task;
         int binding;
 
-        Card() {
+        Card(boolean mediaScreen) {
             super(activity);
+            this.mediaScreen = mediaScreen;
             setOrientation(VERTICAL);
             ui.pad(this, 0, 0, 0, 8);
+            separator = ui.medium("", CalmUi.META, ui.palette.muted);
+            separator.setGravity(Gravity.CENTER);
+            separator.setAccessibilityHeading(true);
+            separator.setBackground(ui.shape(ui.palette.tint, 14, false));
+            ui.pad(separator, 12, 5, 12, 5);
+            LayoutParams dateLabel = new LayoutParams(-2, -2);
+            dateLabel.gravity = Gravity.CENTER_HORIZONTAL;
+            dateLabel.bottomMargin = ui.dp(8);
+            addView(separator, dateLabel);
+
             LinearLayout content = ui.column();
-            ui.pad(content, 14, 12, 14, 12);
-            content.setBackground(ui.shape(ui.palette.surface, 16, true));
-            title = ui.heading("", 15);
-            content.addView(title);
-            body = ui.text("", 15, ui.palette.text);
-            body.setTextIsSelectable(true);
-            ui.pad(body, 0, 4, 0, 4);
-            content.addView(body);
-            stamp = ui.text("", 12, ui.palette.muted);
-            content.addView(stamp);
+            ui.pad(content, 10, 6, 8, 8);
+            content.setBackground(ui.shape(ui.palette.surface, 14, mediaScreen));
+            LayoutParams bubble = new LayoutParams(-1, -2);
+            if (!mediaScreen) bubble.setMarginEnd(ui.dp(24));
+            addView(content, bubble);
             image = new ImageView(activity);
-            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            image.setBackground(ui.shape(ui.palette.tint, 12, false));
+            image.setScaleType(mediaScreen ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+            image.setBackground(ui.shape(ui.palette.tint, 10, false));
             image.setClipToOutline(true);
-            image.setContentDescription("Saved photo");
-            LayoutParams picture = new LayoutParams(-1, ui.dp(168));
-            picture.topMargin = ui.dp(8);
-            content.addView(image, picture);
-            state = ui.text("", 13, ui.palette.muted);
-            ui.pad(state, 0, 7, 0, 4);
+            if (mediaScreen) content.addView(image, new LayoutParams(-1, ui.dp(108)));
+
+            LinearLayout header = ui.row();
+            title = ui.medium("", CalmUi.BODY, mediaScreen ? ui.palette.text : ui.palette.accent);
+            if (mediaScreen) {
+                title.setMaxLines(2);
+                title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            }
+            header.addView(title, new LayoutParams(0, -2, 1));
+            actions = ui.iconButton(mediaScreen ? "Attachment actions" : "Saved preview actions", "More");
+            header.addView(actions, new LayoutParams(ui.dp(CalmUi.TARGET), ui.dp(CalmUi.TARGET)));
+            content.addView(header);
+            body = ui.text("", CalmUi.BODY, ui.palette.text);
+            body.setTextIsSelectable(!mediaScreen);
+            if (mediaScreen) {
+                body.setMaxLines(2);
+                body.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            }
+            content.addView(body);
+            if (!mediaScreen) content.addView(image, new LayoutParams(-1, ui.dp(168)));
+            state = ui.text("", CalmUi.META, ui.palette.muted);
+            ui.pad(state, 0, 4, 0, 4);
             content.addView(state);
-            LinearLayout actions = ui.row();
-            open = ui.button("View photo", ui.palette.tint);
-            LayoutParams openSpace = new LayoutParams(0, -2, 1);
-            openSpace.setMarginEnd(ui.dp(8));
-            actions.addView(open, openSpace);
-            save = ui.button("Save media", ui.palette.tint);
-            actions.addView(save, new LayoutParams(0, -2, 1));
-            content.addView(actions);
-            addView(content);
+            stamp = ui.text("", CalmUi.META, ui.palette.muted);
+            if (!mediaScreen) stamp.setGravity(Gravity.END);
+            content.addView(stamp);
         }
 
         @Override protected void onDetachedFromWindow() {
@@ -127,7 +188,7 @@ final class AttachmentCards {
             binding++;
         }
 
-        void bind(MessageStore.Preview preview, boolean mediaScreen) {
+        void bind(MessageStore.Preview preview, String dateLabel) {
             cancel();
             int token = ++binding;
             int epoch = cacheEpoch;
@@ -138,23 +199,29 @@ final class AttachmentCards {
             title.setVisibility(heading.isEmpty() ? GONE : VISIBLE);
             body.setText(preview.body);
             body.setVisibility(preview.body.isEmpty() ? GONE : VISIBLE);
-            stamp.setText(Dashboard.date(preview.messageTime));
+            stamp.setText(mediaScreen ? Dashboard.date(preview.messageTime)
+                    : java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(new java.util.Date(preview.messageTime)));
             image.setImageDrawable(null);
             image.setVisibility(GONE);
+            separator.setText(dateLabel);
+            separator.setVisibility(dateLabel == null ? GONE : VISIBLE);
             int kind = MediaViewerActivity.kind(mime);
             boolean canOpen = path != null && kind != MediaViewerActivity.OTHER;
-            open.setVisibility(canOpen ? VISIBLE : GONE);
-            open.setText(kind == MediaViewerActivity.VIDEO ? "Open video" : "View photo");
-            open.setOnClickListener(canOpen ? view -> MediaViewerActivity.open(activity, preview) : null);
+            actions.setVisibility(path != null || !preview.body.isEmpty() ? VISIBLE : GONE);
+            actions.setOnClickListener(view -> menu(view, preview, canOpen, kind));
             image.setOnClickListener(canOpen ? view -> MediaViewerActivity.open(activity, preview) : null);
-            image.setContentDescription(canOpen ? "Open saved photo" : "Saved photo");
-            save.setVisibility(path == null ? GONE : VISIBLE);
-            save.setOnClickListener(path == null ? null : view -> activity.chooseMediaDestination(preview));
+            image.setContentDescription(canOpen ? (kind == MediaViewerActivity.VIDEO ? "Open saved video" : "Open saved photo") : null);
+            image.setImportantForAccessibility(canOpen ? IMPORTANT_FOR_ACCESSIBILITY_YES : IMPORTANT_FOR_ACCESSIBILITY_NO);
             state.setVisibility(path != null || mime != null ? VISIBLE : GONE);
             state.setText(path == null ? MediaFiles.unavailableLabel(preview.mediaState)
                     : kind == MediaViewerActivity.OTHER ? CaptureService.mediaLabel(mime) + " saved · no built-in viewer"
                     : CaptureService.mediaLabel(mime) + " saved");
-            if (path == null || mime == null || !mime.startsWith("image/")) return;
+            if (mediaScreen || (canOpen && kind == MediaViewerActivity.VIDEO)) {
+                image.setScaleType(ImageView.ScaleType.CENTER);
+                image.setImageDrawable(ui.glyph(kind == MediaViewerActivity.VIDEO ? "Video" : "Media", ui.palette.muted));
+                image.setVisibility(VISIBLE);
+            }
+            if (!canOpen) return;
 
             Bitmap cached = thumbnails.get(path);
             if (cached != null) {
@@ -162,23 +229,50 @@ final class AttachmentCards {
                 return;
             }
             task = DECODER.submit(() -> {
-                Bitmap bitmap = decode(path);
+                Bitmap bitmap = kind == MediaViewerActivity.VIDEO ? videoThumbnail(path) : decode(path);
                 activity.runOnUiThread(() -> {
                     if (binding != token || cacheEpoch != epoch || activity.isDestroyed()) return;
                     task = null;
                     if (bitmap != null) thumbnails.put(path, bitmap);
-                    show(bitmap);
+                    if (bitmap != null) show(bitmap);
+                    else if (kind == MediaViewerActivity.PHOTO) state.setText("Photo preview unavailable · open for details");
                 });
             });
         }
 
-        private void show(Bitmap bitmap) {
-            if (bitmap == null) {
-                state.setText("Photo preview unavailable · open for details");
-                return;
+        private void menu(View anchor, MessageStore.Preview preview, boolean canOpen, int kind) {
+            PopupMenu popup = new PopupMenu(activity, anchor);
+            if (!preview.body.isEmpty()) {
+                popup.getMenu().add("Copy saved preview").setOnMenuItemClickListener(item -> {
+                    activity.getSystemService(ClipboardManager.class).setPrimaryClip(
+                            ClipData.newPlainText("Saved preview", preview.body));
+                    return true;
+                });
             }
+            if (canOpen) popup.getMenu().add(kind == MediaViewerActivity.VIDEO ? "Open video" : "View photo")
+                    .setOnMenuItemClickListener(item -> {
+                        MediaViewerActivity.open(activity, preview);
+                        return true;
+                    });
+            if (preview.mediaPath != null) popup.getMenu().add("Save media").setOnMenuItemClickListener(item -> {
+                activity.chooseMediaDestination(preview);
+                return true;
+            });
+            popup.show();
+        }
+
+        private void show(Bitmap bitmap) {
+            image.setScaleType(mediaScreen ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
             image.setImageBitmap(bitmap);
             image.setVisibility(VISIBLE);
+        }
+    }
+
+    private static Bitmap videoThumbnail(String path) {
+        try {
+            return ThumbnailUtils.createVideoThumbnail(new File(path), new Size(320, 320), null);
+        } catch (IOException | RuntimeException failure) {
+            return null;
         }
     }
 

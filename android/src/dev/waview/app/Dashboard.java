@@ -37,9 +37,10 @@ final class Dashboard {
     private final LinearLayout root, nav, searchArea;
     private final FrameLayout content;
     private final Button[] tabs = new Button[3];
-    private final View back, overflow;
+    private final View back, overflow, searchAction;
     private final ImageView logo;
-    private final TextView title;
+    private final TextView title, historyAvatar;
+    private EditText searchInput;
     private final int[] positions = new int[4];
     private final int[] offsets = new int[4];
     private final int[] limits = {PAGE, PAGE, PAGE, PAGE};
@@ -101,12 +102,25 @@ final class Dashboard {
         bar.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
         logo = new ImageView(activity);
         logo.setImageResource(activity.getResources().getIdentifier("ic_waview", "drawable", activity.getPackageName()));
-        logo.setContentDescription("WAView");
+        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         bar.addView(logo, new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)));
-        title = ui.heading("", 21);
+        historyAvatar = ui.medium("", CalmUi.BODY,
+                ui.palette == AppAppearance.LIGHT ? ui.palette.accent : ui.palette.text);
+        historyAvatar.setGravity(Gravity.CENTER);
+        historyAvatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        historyAvatar.setBackground(ui.shape(ui.palette.selection, 20, false));
+        bar.addView(historyAvatar, new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)));
+        title = ui.heading("", CalmUi.TITLE);
+        ui.pad(title, 8, 0, 4, 0);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        searchAction = ui.iconButton("Search saved previews", "Search");
+        searchAction.setOnClickListener(view -> {
+            searchInput.requestFocus();
+            activity.getSystemService(InputMethodManager.class).showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
+        });
+        bar.addView(searchAction, new LinearLayout.LayoutParams(ui.dp(CalmUi.TARGET), ui.dp(CalmUi.TARGET)));
         overflow = ui.iconButton("More actions", "More");
         overflow.setOnClickListener(this::menu);
         bar.addView(overflow, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
@@ -122,7 +136,7 @@ final class Dashboard {
         root.addView(ui.divider());
         nav = ui.row();
         nav.setGravity(Gravity.BOTTOM);
-        nav.setBackgroundColor(ui.palette.background);
+        nav.setBackgroundColor(ui.palette.surface);
         ui.pad(nav, 12, 5, 12, 5);
         buildNav();
         root.addView(nav);
@@ -233,11 +247,11 @@ final class Dashboard {
 
     private void menu(View anchor) {
         PopupMenu popup = new PopupMenu(activity, anchor);
-        popup.getMenu().add("Import ZIP").setOnMenuItemClickListener(item -> {
+        if (page == HOME) popup.getMenu().add("Import ZIP").setOnMenuItemClickListener(item -> {
             activity.chooseImport();
             return true;
         });
-        popup.getMenu().add("Export").setOnMenuItemClickListener(item -> {
+        popup.getMenu().add("Export saved previews").setOnMenuItemClickListener(item -> {
             activity.chooseExport();
             return true;
         });
@@ -270,10 +284,12 @@ final class Dashboard {
         back.setVisibility(page == HISTORY || page == SETUP ? View.VISIBLE : View.GONE);
         back.setContentDescription(page == SETUP ? "Back" : "Back to conversations");
         logo.setVisibility(page == HOME ? View.VISIBLE : View.GONE);
-        title.setVisibility(page == HOME ? View.INVISIBLE : View.VISIBLE);
+        historyAvatar.setVisibility(page == HISTORY ? View.VISIBLE : View.GONE);
+        historyAvatar.setText(page == HISTORY && historyTitle != null ? initials(historyTitle) : "");
+        searchAction.setVisibility(page == HOME ? View.VISIBLE : View.GONE);
         title.setText(page == SETUP ? "Check setup" : page == HISTORY ? historyTitle
-                : page == MEDIA ? "Media" : page == SETTINGS ? "Settings" : "");
-        overflow.setVisibility(page == HOME ? View.VISIBLE : View.GONE);
+                : page == MEDIA ? "Media" : page == SETTINGS ? "Settings" : "WAView");
+        overflow.setVisibility(page == HOME || page == HISTORY ? View.VISIBLE : View.GONE);
         View screen;
         if (page == SETUP) {
             screen = setupCheck.build();
@@ -313,9 +329,12 @@ final class Dashboard {
             Button button = tabs[index];
             boolean selected = index == selectedTab;
             button.setSelected(selected);
-            button.setBackground(ui.tap(selected ? ui.palette.tint : ui.palette.background, 14, false));
+            button.setBackground(ui.tap(selected ? ui.palette.selection : ui.palette.surface, 22, false));
+            int foreground = selected && ui.palette == AppAppearance.LIGHT ? ui.palette.accent
+                    : selected ? ui.palette.text : ui.palette.muted;
+            button.setTextColor(foreground);
             button.setCompoundDrawablesRelativeWithIntrinsicBounds(null,
-                    ui.glyph(button.getText().toString(), selected ? ui.palette.accent : ui.palette.muted), null, null);
+                    ui.glyph(button.getText() + (selected ? " selected" : ""), foreground), null, null);
         }
     }
 
@@ -323,6 +342,7 @@ final class Dashboard {
         ListView view = new ListView(activity);
         ui.pad(view, 16, 0, 16, 6);
         view.setDivider(null);
+        if (page == HISTORY) view.setBackgroundColor(ui.palette.conversation);
         view.setClipToPadding(false);
         view.setItemsCanFocus(true);
         LinearLayout header = ui.column();
@@ -337,7 +357,6 @@ final class Dashboard {
             header.addView(searchSummary);
             updateHomeHeader();
         } else if (page == MEDIA) {
-            section(header, "Saved attachments", "Photos, videos and other files from your saved previews.");
             mediaSummary = ui.text("No files available to save in this list.", 13, ui.palette.muted);
             ui.pad(mediaSummary, 0, 4, 0, 0);
             mediaSummary.setVisibility(View.GONE);
@@ -404,33 +423,25 @@ final class Dashboard {
     }
 
     private LinearLayout buildCaptureCard() {
-        LinearLayout card = ui.column();
-        card.setBackground(ui.shape(ui.palette.tint, 16, false));
-        ui.pad(card, 14, 10, 14, 10);
-        LinearLayout label = ui.row();
+        LinearLayout card = ui.row();
+        card.setMinimumHeight(ui.dp(CalmUi.TARGET));
+        card.setBackground(ui.tap(ui.palette.tint, 16, false));
+        ui.pad(card, 12, 6, 12, 6);
         captureDot = new View(activity);
-        LinearLayout.LayoutParams dotLayout = new LinearLayout.LayoutParams(ui.dp(8), ui.dp(8));
-        dotLayout.setMarginEnd(ui.dp(8));
-        label.addView(captureDot, dotLayout);
-        captureTitle = ui.heading("Notification capture", 15);
-        label.addView(captureTitle, new LinearLayout.LayoutParams(0, -2, 1));
-        card.addView(label);
-        captureDetail = ui.text("", 13, ui.palette.text);
-        card.addView(captureDetail);
-        homeStats = ui.text("Reading saved activity…", 13, ui.palette.text);
-        ui.pad(homeStats, 0, 5, 0, 0);
-        card.addView(homeStats);
-        enableAccess = ui.button("Enable access", ui.palette.surface);
-        enableAccess.setOnClickListener(view -> activity.notificationAccess());
-        Button checkSetup = ui.button("Check setup", ui.palette.surface);
-        checkSetup.setOnClickListener(view -> openSetup());
-        LinearLayout actions = ui.row();
-        ui.pad(actions, 0, 4, 0, 0);
-        LinearLayout.LayoutParams access = new LinearLayout.LayoutParams(0, -2, 1);
-        access.setMarginEnd(ui.dp(6));
-        actions.addView(enableAccess, access);
-        actions.addView(checkSetup, new LinearLayout.LayoutParams(-2, -2));
-        card.addView(actions);
+        LinearLayout.LayoutParams dot = new LinearLayout.LayoutParams(ui.dp(8), ui.dp(8));
+        dot.setMarginEnd(ui.dp(8));
+        card.addView(captureDot, dot);
+        LinearLayout labels = ui.column();
+        captureTitle = ui.medium("Notification capture", 14, ui.palette.text);
+        labels.addView(captureTitle);
+        homeStats = ui.text("", CalmUi.META, ui.palette.muted);
+        labels.addView(homeStats);
+        card.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageView next = new ImageView(activity);
+        next.setImageDrawable(ui.glyph("Next", ui.palette.muted));
+        card.addView(next, new LinearLayout.LayoutParams(ui.dp(CalmUi.ICON), ui.dp(CalmUi.ICON)));
+        card.setOnClickListener(view -> openSetup());
+        card.setScreenReaderFocusable(true);
         return card;
     }
 
@@ -438,6 +449,7 @@ final class Dashboard {
         LinearLayout field = ui.row();
         field.setBackground(ui.shape(ui.palette.tint, 26, false));
         EditText search = new EditText(activity);
+        searchInput = search;
         search.setSingleLine(true);
         search.setTextSize(15);
         search.setTextColor(ui.palette.text);
@@ -511,7 +523,7 @@ final class Dashboard {
         LinearLayout content = ui.column();
         ui.pad(content, 16, 5, 16, 14);
 
-        section(content, "Appearance", null);
+        section(content, "Appearance", "Choose a light, dark, or true-black theme.");
         action(settingsCard(content), "Theme · " + ui.palette.label, activity::chooseAppearance);
 
         section(content, "Capture", null);
@@ -533,16 +545,16 @@ final class Dashboard {
         ui.pad(archiveState, 12, 0, 12, 10);
         capture.addView(archiveState);
 
-        section(content, "Privacy", null);
+        section(content, "Privacy", "Control notification access and automatic capture.");
         LinearLayout privacy = settingsCard(content);
-        pauseAction = action(privacy, "", activity::toggleCapturePause);
+        pauseAction = action(privacy, "Pause capture", activity::toggleCapturePause);
         revokeDivider = ui.divider();
         privacy.addView(revokeDivider);
         revokeAccess = action(privacy, "Revoke notification access", activity::revokeNotificationAccess);
         privacy.addView(ui.divider());
         action(privacy, "Privacy information", activity::showPrivacyInformation);
 
-        section(content, "Import and export", null);
+        section(content, "Import and export", "Transfer saved previews or manage encrypted backups.");
         LinearLayout transfer = settingsCard(content);
         action(transfer, "Import ZIP", activity::chooseImport);
         transfer.addView(ui.divider());
@@ -560,7 +572,7 @@ final class Dashboard {
         ui.pad(storage, 12, 10, 12, 10);
         disk.addView(storage);
         disk.addView(ui.divider());
-        retention = action(disk, "", () -> new RetentionSettings(activity).show());
+        retention = action(disk, "Storage retention", () -> new RetentionSettings(activity).show());
         updateRetentionLabel();
         disk.addView(ui.divider());
         Button clear = action(disk, "Clear data", activity::confirmClear);
@@ -582,7 +594,15 @@ final class Dashboard {
         Button button = ui.button(label, ui.palette.surface);
         button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         ui.pad(button, 12, 6, 12, 6);
-        button.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, ui.glyph("Next", ui.palette.muted), null);
+        String icon = label.startsWith("Theme") ? "Settings"
+                : label.equals("Clear data") ? "Delete"
+                : label.startsWith("Storage") || label.contains("archive") ? "Storage"
+                : label.contains("access") || label.contains("setup") || label.contains("capture") || label.contains("Privacy") ? "Shield"
+                : "Transfer";
+        button.setCompoundDrawablePadding(ui.dp(12));
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                ui.glyph(icon, label.equals("Clear data") ? ui.palette.danger : ui.palette.accent),
+                null, ui.glyph("Next", ui.palette.muted), null);
         button.setOnClickListener(view -> callback.run());
         card.addView(button, new LinearLayout.LayoutParams(-1, -2));
         return button;
@@ -597,10 +617,10 @@ final class Dashboard {
             return;
         }
         if (captureTitle == null) return;
-        if (captureDot != null) captureDot.setBackground(ui.shape(ready ? ui.palette.accent : ui.palette.muted, 6, false));
+        if (captureDot != null) captureDot.setBackground(ui.shape(ready ? ui.palette.signal : ui.palette.muted, 6, false));
         captureTitle.setText(paused ? "Capture paused"
                 : ready ? "Capture active" : granted ? "Waiting for Android" : "Notification access required");
-        captureDetail.setText(paused ? "Automatic notification capture and media archive are paused."
+        if (captureDetail != null) captureDetail.setText(paused ? "Automatic notification capture and media archive are paused."
                 : ready ? "New notification previews are saved on this device."
                 : granted ? "Notification access is enabled. The listener is still connecting."
                 : "Allow notification access to save WhatsApp previews.");
@@ -648,9 +668,9 @@ final class Dashboard {
                         MessageStore.StorageSummary home = !append && term.trim().isEmpty()
                                 ? store.storageInfo() : null;
                         deliver(request, () -> {
-                            if (home != null) homeStats.setText(storageSummary(home) + "\n"
-                                    + (home.lastNotification == 0 ? "No WhatsApp previews captured yet"
-                                    : "Last WhatsApp preview saved " + date(home.lastNotification)));
+                            if (home != null) homeStats.setText(
+                                    countLabel(home.previews, "saved preview", "saved previews")
+                                            + " · " + activity.archiveSummary());
                             showChats(chats, term, limit, append);
                         });
                         break;
@@ -681,11 +701,6 @@ final class Dashboard {
 
     private static String countLabel(long count, String singular, String plural) {
         return count + " " + (count == 1 ? singular : plural);
-    }
-
-    private String storageSummary(MessageStore.StorageSummary stats) {
-        return countLabel(stats.previews, "saved preview", "saved previews") + " · "
-                + Formatter.formatShortFileSize(activity, stats.attachmentBytes) + " in attachment files";
     }
 
     private String storageBreakdown(MessageStore.StorageBreakdown stats) {
@@ -846,7 +861,7 @@ final class Dashboard {
             card.addView(avatar, new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
             LinearLayout copy = ui.column();
             ui.pad(copy, 11, 0, 8, 0);
-            name = ui.heading("", 16);
+            name = ui.medium("", CalmUi.BODY, ui.palette.text);
             name.setMaxLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout heading = ui.row();

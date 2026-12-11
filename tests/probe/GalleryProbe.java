@@ -49,8 +49,11 @@ final class GalleryProbe {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
             instrumentation.runOnMainSync(() -> verifyAccessAction((MainActivity) activity));
-            await(() -> find(automation, "WAView") != null, "WAView logo accessibility label");
+            await(() -> find(automation, "WAView") != null, "WAView app bar title");
             await(() -> find(automation, "Notification access required") != null, "Permission state");
+            press(automation, "Notification access required");
+            await(() -> find(automation, "Check setup") != null, "Capture row opens setup");
+            press(automation, "Back");
             await(() -> findPrefix(automation, "125 saved previews") != null, "Home storage summary");
             instrumentation.runOnMainSync(() -> findView(activity.getWindow().getDecorView(), EditText.class)
                     .setText("Synthetic gallery"));
@@ -74,6 +77,11 @@ final class GalleryProbe {
             press(automation, "Any availability");
             press(automation, "Saved files");
             await(() -> findPrefix(automation, "Gallery clip") != null, "Saved videos");
+            await(() -> {
+                java.util.concurrent.atomic.AtomicBoolean decoded = new java.util.concurrent.atomic.AtomicBoolean();
+                instrumentation.runOnMainSync(() -> decoded.set(hasThumbnail(activity.getWindow().getDecorView())));
+                return decoded.get();
+            }, "Video thumbnail bitmap");
             AtomicInteger firstPage = new AtomicInteger();
             instrumentation.runOnMainSync(() -> {
                 ListView gallery = findView(activity.getWindow().getDecorView(), ListView.class);
@@ -102,6 +110,7 @@ final class GalleryProbe {
                     "Filters after changing tabs");
             press(automation, "Settings");
             verifyAppearance(instrumentation, automation, monitor.getLastActivity(), AppAppearance.LIGHT);
+            verifyScreens(instrumentation, automation, monitor.getLastActivity(), AppAppearance.LIGHT);
             for (AppAppearance choice : new AppAppearance[]{AppAppearance.DARK, AppAppearance.AMOLED,
                     AppAppearance.LIGHT}) {
                 Activity previous = monitor.getLastActivity();
@@ -112,6 +121,7 @@ final class GalleryProbe {
                 await(() -> previous.isDestroyed() && monitor.getLastActivity() != previous
                         && find(automation, "Theme · " + choice.label) != null, "Apply " + choice.label);
                 verifyAppearance(instrumentation, automation, monitor.getLastActivity(), choice);
+                verifyScreens(instrumentation, automation, monitor.getLastActivity(), choice);
             }
             press(automation, "Media");
             await(() -> find(automation, "Videos") != null && find(automation, "Saved files") != null,
@@ -189,7 +199,7 @@ final class GalleryProbe {
             require(background.getColor() == theme.background, "Incorrect " + theme.label + " surface");
             TypedValue accent = new TypedValue();
             require(activity.getTheme().resolveAttribute(android.R.attr.colorAccent, accent, true)
-                    && accent.data == theme.accent, "Incorrect native " + theme.label + " accent");
+                    && accent.data == (theme == AppAppearance.LIGHT ? 0xff008069 : 0xff00a884), "Incorrect native " + theme.label + " accent");
             require(AppAppearance.selected(activity) == theme, "Theme preference was not saved");
         });
         int minimum = Math.round(48 * activity.getResources().getDisplayMetrics().density);
@@ -203,13 +213,55 @@ final class GalleryProbe {
         }
     }
 
+    private static boolean hasThumbnail(View view) {
+        if (view instanceof android.widget.ImageView) {
+            android.widget.ImageView image = (android.widget.ImageView) view;
+            return "Open saved video".contentEquals(image.getContentDescription() == null ? "" : image.getContentDescription())
+                    && image.getDrawable() instanceof android.graphics.drawable.BitmapDrawable;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int index = 0; index < group.getChildCount(); index++) {
+                if (hasThumbnail(group.getChildAt(index))) return true;
+            }
+        }
+        return false;
+    }
+
+    private static void verifyScreens(Instrumentation instrumentation, UiAutomation automation,
+                                      Activity activity, AppAppearance theme) {
+        press(automation, "Chats");
+        await(() -> find(automation, "1 matching conversation") != null, "Chats in " + theme.label);
+        instrumentation.runOnMainSync(() -> {
+            ListView chats = findView(activity.getWindow().getDecorView(), ListView.class);
+            chats.performItemClick(null, 1, chats.getAdapter().getItemId(1));
+        });
+        await(() -> find(automation, "Saved history") != null && find(automation, "Gallery clip 222") != null,
+                "Conversation in " + theme.label);
+        instrumentation.runOnMainSync(() -> {
+            ListView conversation = findView(activity.getWindow().getDecorView(), ListView.class);
+            int expected = theme == AppAppearance.LIGHT ? 0xffefeae2
+                    : theme == AppAppearance.DARK ? 0xff0b141a : 0xff000000;
+            require(((ColorDrawable) conversation.getBackground()).getColor() == expected,
+                    "Incorrect conversation surface");
+        });
+        press(automation, "Back to conversations");
+        press(automation, "Media");
+        await(() -> find(automation, "Videos") != null && findPrefix(automation, "Gallery clip") != null,
+                "Media grid in " + theme.label);
+        press(automation, "Settings");
+        await(() -> find(automation, "Theme · " + theme.label) != null, "Settings in " + theme.label);
+    }
+
     private static void seed(Context context) throws Exception {
         MessageStore store = MessageStore.get(context);
         File dir = new File(context.getFilesDir(), "media");
         Files.createDirectories(dir.toPath());
         File saved = new File(dir, "media-800001.bin");
         File empty = new File(dir, "media-800002.bin");
-        Files.write(saved.toPath(), ProbeProvider.SAMPLE);
+        try (java.io.InputStream clip = context.getAssets().open("playback.mp4")) {
+            Files.copy(clip, saved.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
         Files.write(empty.toPath(), new byte[0]);
         store.save(Arrays.asList(video(30, new File(dir, "media-800003.bin").getPath()),
                 video(29, empty.getPath()), video(28, saved.getPath())));
@@ -221,7 +273,7 @@ final class GalleryProbe {
                 && unavailable.get(1).mediaState == MediaFiles.State.INCOMPLETE, "Unavailable filter");
         for (int i = 101; i <= 222; i++) store.save(Collections.singletonList(video(i, saved.getPath())));
         MessageStore.StorageSummary summary = store.storageInfo();
-        require(summary.previews == 125 && summary.attachmentBytes == ProbeProvider.SAMPLE.length
+        require(summary.previews == 125 && summary.attachmentBytes == saved.length()
                 && summary.lastNotification == 222, "Real storage and capture totals");
     }
 

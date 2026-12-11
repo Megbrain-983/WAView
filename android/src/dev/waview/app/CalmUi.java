@@ -19,6 +19,11 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class CalmUi {
+    static final int TITLE = 22;
+    static final int BODY = 16;
+    static final int META = 13;
+    static final int TARGET = 48;
+    static final int ICON = 24;
     private final Context context;
     final AppAppearance palette;
 
@@ -43,6 +48,12 @@ final class CalmUi {
         TextView view = text(value, size, palette.text);
         view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         view.setAccessibilityHeading(true);
+        return view;
+    }
+
+    TextView medium(String value, int size, int color) {
+        TextView view = text(value, size, color);
+        view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         return view;
     }
 
@@ -89,10 +100,10 @@ final class CalmUi {
         button.setTextColor(palette.text);
         button.setAllCaps(false);
         button.setGravity(Gravity.CENTER);
-        button.setMinimumHeight(dp(48));
-        button.setMinimumWidth(dp(48));
-        button.setMinHeight(dp(48));
-        button.setMinWidth(dp(48));
+        button.setMinimumHeight(dp(TARGET));
+        button.setMinimumWidth(dp(TARGET));
+        button.setMinHeight(dp(TARGET));
+        button.setMinWidth(dp(TARGET));
         button.setBackground(tap(surface, 14, false));
         button.setStateListAnimator(null);
         pad(button, 10, 6, 10, 6);
@@ -113,8 +124,8 @@ final class CalmUi {
     Drawable glyph(String name, int color) {
         return new Drawable() {
             final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            @Override public int getIntrinsicWidth() { return dp(21); }
-            @Override public int getIntrinsicHeight() { return dp(21); }
+            @Override public int getIntrinsicWidth() { return dp(ICON); }
+            @Override public int getIntrinsicHeight() { return dp(ICON); }
             @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
             @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
             @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
@@ -130,22 +141,57 @@ final class CalmUi {
                 paint.setStrokeJoin(Paint.Join.ROUND);
                 switch (name) {
                     case "Chats":
-                        path(canvas, 3, 11, 12, 4, 21, 11, 21, 20, 15, 20, 15, 15,
-                                9, 15, 9, 20, 3, 20, 3, 11);
+                    case "Chats selected":
+                        if (name.endsWith(" selected")) paint.setStyle(Paint.Style.FILL);
+                        canvas.drawRoundRect(3, 4, 21, 17, 4, 4, paint);
+                        path(canvas, 6, 16, 6, 21, 12, 16);
+                        if (name.endsWith(" selected")) paint.setColor(palette.selection);
+                        paint.setStyle(Paint.Style.STROKE);
+                        path(canvas, 8, 9, 16, 9);
+                        path(canvas, 8, 12, 14, 12);
                         break;
                     case "Media":
+                    case "Media selected":
+                        if (name.endsWith(" selected")) paint.setStyle(Paint.Style.FILL);
                         canvas.drawRoundRect(3, 4, 21, 20, 3, 3, paint);
+                        if (name.endsWith(" selected")) paint.setColor(palette.selection);
+                        paint.setStyle(Paint.Style.STROKE);
                         canvas.drawCircle(9, 9, 1.25f, paint);
                         path(canvas, 4, 17, 9, 13, 12, 15, 16, 11, 20, 15);
                         break;
                     case "Settings":
+                    case "Settings selected":
                         path(canvas, 4, 6, 20, 6);
                         path(canvas, 4, 12, 20, 12);
                         path(canvas, 4, 18, 20, 18);
-                        paint.setStyle(Paint.Style.FILL);
+                        if (name.endsWith(" selected")) paint.setStyle(Paint.Style.FILL);
                         canvas.drawCircle(9, 6, 2.5f, paint);
                         canvas.drawCircle(15, 12, 2.5f, paint);
                         canvas.drawCircle(9, 18, 2.5f, paint);
+                        break;
+                    case "Shield":
+                        path(canvas, 12, 3, 20, 6, 19, 14, 16, 18, 12, 21, 8, 18, 5, 14, 4, 6, 12, 3);
+                        path(canvas, 8, 12, 11, 15, 16, 10);
+                        break;
+                    case "Transfer":
+                        path(canvas, 7, 4, 7, 18, 3, 14);
+                        path(canvas, 7, 18, 11, 14);
+                        path(canvas, 17, 20, 17, 6, 13, 10);
+                        path(canvas, 17, 6, 21, 10);
+                        break;
+                    case "Storage":
+                        canvas.drawRoundRect(3, 5, 21, 19, 3, 3, paint);
+                        path(canvas, 4, 13, 20, 13);
+                        canvas.drawCircle(16, 16, 0.7f, paint);
+                        break;
+                    case "Delete":
+                        path(canvas, 4, 7, 20, 7);
+                        path(canvas, 9, 7, 9, 4, 15, 4, 15, 7);
+                        path(canvas, 6, 7, 7, 20, 17, 20, 18, 7);
+                        break;
+                    case "Video":
+                        canvas.drawRoundRect(3, 4, 21, 20, 3, 3, paint);
+                        path(canvas, 10, 8, 16, 12, 10, 16, 10, 8);
                         break;
                     case "Search":
                         canvas.drawCircle(10, 10, 5.8f, paint);

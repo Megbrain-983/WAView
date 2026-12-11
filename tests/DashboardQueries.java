@@ -35,11 +35,13 @@ public final class DashboardQueries {
         check(AppAppearance.AMOLED.background == 0xff000000);
         for (AppAppearance appearance : AppAppearance.values()) {
             check(AppAppearance.fromSaved(appearance.name()) == appearance);
-            for (int surface : new int[]{appearance.background, appearance.surface, appearance.tint}) {
+            for (int surface : new int[]{appearance.background, appearance.surface, appearance.tint, appearance.conversation}) {
                 requireContrast(appearance.text, surface, 4.5);
                 requireContrast(appearance.muted, surface, 4.5);
                 requireContrast(appearance.accent, surface, 3);
             }
+            requireContrast(appearance == AppAppearance.LIGHT ? appearance.accent : appearance.text, appearance.selection, 4.5);
+            requireContrast(appearance.accent, appearance.surface, 4.5);
             requireContrast(appearance.danger, appearance.surface, 4.5);
         }
     }

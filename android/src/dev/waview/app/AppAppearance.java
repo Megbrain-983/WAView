@@ -7,25 +7,32 @@ import android.view.View;
 import android.view.WindowInsetsController;
 
 enum AppAppearance {
-    LIGHT("Light", "CalmTheme", 0xfff7f8f3, 0xffffffff, 0xffe6eedc,
-            0xff527c48, 0xff20352c, 0xff526457, 0xffdce4d8, 0xff8b3937),
-    DARK("Dark", "CalmDarkTheme", 0xff151c18, 0xff202923, 0xff2a3b30,
-            0xffa7cf9e, 0xffedf5ec, 0xffb0c2b1, 0xff40564a, 0xffffb7ae),
-    AMOLED("AMOLED", "CalmAmoledTheme", 0xff000000, 0xff101612, 0xff1b2820,
-            0xffa7cf9e, 0xffedf5ec, 0xffb0c2b1, 0xff395044, 0xffffb7ae);
+    LIGHT("Light", "CalmTheme", 0xffffffff, 0xffffffff, 0xfff0f2f5, 0xff008069,
+            0xff075e54, 0xff25d366, 0xffd9fdd3, 0xffefeae2, 0xff111b21, 0xff54656f,
+            0xffe9edef, 0xffb3261e),
+    DARK("Dark", "CalmDarkTheme", 0xff0b141a, 0xff111b21, 0xff202c33, 0xff00a884,
+            0xff00a884, 0xff00a884, 0xff005c4b, 0xff0b141a, 0xffe9edef, 0xffaebac1,
+            0xff2a3942, 0xffffb4ab),
+    AMOLED("AMOLED", "CalmAmoledTheme", 0xff000000, 0xff111b21, 0xff202c33, 0xff00a884,
+            0xff00a884, 0xff00a884, 0xff005c4b, 0xff000000, 0xffe9edef, 0xffaebac1,
+            0xff2a3942, 0xffffb4ab);
 
     final String label;
-    final int background, surface, tint, accent, text, muted, divider, danger;
+    final int background, surface, tint, primary, accent, signal, selection, conversation, text, muted, divider, danger;
     private final String theme;
 
-    AppAppearance(String label, String theme, int background, int surface, int tint,
-                  int accent, int text, int muted, int divider, int danger) {
+    AppAppearance(String label, String theme, int background, int surface, int tint, int primary,
+                  int accent, int signal, int selection, int conversation, int text, int muted, int divider, int danger) {
         this.label = label;
         this.theme = theme;
         this.background = background;
         this.surface = surface;
         this.tint = tint;
+        this.primary = primary;
         this.accent = accent;
+        this.signal = signal;
+        this.selection = selection;
+        this.conversation = conversation;
         this.text = text;
         this.muted = muted;
         this.divider = divider;

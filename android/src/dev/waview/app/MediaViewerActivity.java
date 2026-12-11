@@ -95,13 +95,13 @@ public final class MediaViewerActivity extends Activity {
         back.setOnClickListener(view -> finish());
         bar.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
         TextView title = ui.heading(kind(mime) == VIDEO ? "Saved video"
-                : kind(mime) == PHOTO ? "Saved photo" : "Saved attachment", 19);
+                : kind(mime) == PHOTO ? "Saved photo" : "Saved attachment", CalmUi.TITLE);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(bar);
         root.addView(ui.divider());
 
         stage = new FrameLayout(this);
-        stage.setBackgroundColor(ui.palette.tint);
+        stage.setBackgroundColor(ui.palette.conversation);
         message = ui.text("Opening saved media…", 15, ui.palette.text);
         message.setGravity(Gravity.CENTER);
         ui.pad(message, 12, 10, 12, 10);

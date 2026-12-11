@@ -1,14 +1,14 @@
 <resources>
     <style name="CalmTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">#527C48</item>
-        <item name="android:windowBackground">#F7F8F3</item>
+        <item name="android:colorAccent">#008069</item>
+        <item name="android:windowBackground">#FFFFFF</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:forceDarkAllowed">false</item>
     </style>
     <style name="CalmDarkTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:colorAccent">#A7CF9E</item>
-        <item name="android:windowBackground">#151C18</item>
+        <item name="android:colorAccent">#00A884</item>
+        <item name="android:windowBackground">#0B141A</item>
         <item name="android:forceDarkAllowed">false</item>
     </style>
     <style name="CalmAmoledTheme" parent="@style/CalmDarkTheme">
