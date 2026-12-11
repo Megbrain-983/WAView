@@ -107,6 +107,8 @@ final class MediaRecoveryProbe {
             require(imported.size() == 2, "Recovery changed the imported rows");
             for (MessageStore.Preview row : imported) {
                 require(row.mediaState == MediaFiles.State.SAVED, "Recovery deleted referenced ZIP media");
+                require(Arrays.equals(Files.readAllBytes(new File(row.mediaPath).toPath()), ProbeProvider.SAMPLE),
+                        "ZIP attachment bytes changed during the package update");
             }
             require(store.archivedKeys().contains(ARCHIVE_KEY), "Recovery deleted referenced archive media");
 

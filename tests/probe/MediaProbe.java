@@ -53,10 +53,11 @@ public final class MediaProbe extends Instrumentation {
                 BackupProbe.run(getTargetContext());
                 PrivacyProbe.run(this);
                 GalleryProbe.run(this);
+                PlaybackProbe.run(this);
                 boolean promptVerified = LockProbe.run(this);
                 result.putString("stream", "Media probe restart passed. Recovery preserved referenced files, "
                         + "removed orphans and retried a blocked clear. Database upgrades, paging, "
-                        + "storage retention, encrypted backup, privacy controls, gallery filters, themes, recreation, and app lock passed. "
+                        + "storage retention, encrypted backup, privacy controls, gallery filters, themes, recreation, video playback, and app lock passed. "
                         + (promptVerified ? "Android authentication sheet opened and canceled."
                         : "Android authentication unavailable on this device.") + "\n");
                 finish(Activity.RESULT_OK, result);

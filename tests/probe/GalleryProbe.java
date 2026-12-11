@@ -243,7 +243,7 @@ final class GalleryProbe {
         return result.get();
     }
 
-    private static <T extends View> T findView(View view, Class<T> type) {
+    static <T extends View> T findView(View view, Class<T> type) {
         if (type.isInstance(view)) return type.cast(view);
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
@@ -265,7 +265,7 @@ final class GalleryProbe {
         return null;
     }
 
-    private static void press(UiAutomation automation, String label) {
+    static void press(UiAutomation automation, String label) {
         await(() -> find(automation, label) != null, "Missing control " + label);
         AccessibilityNodeInfo node = find(automation, label);
         while (node != null && !node.isClickable()) node = node.getParent();
@@ -299,7 +299,7 @@ final class GalleryProbe {
         return null;
     }
 
-    private static void await(BooleanSupplier condition, String message) {
+    static void await(BooleanSupplier condition, String message) {
         long deadline = SystemClock.elapsedRealtime() + 7000;
         while (!condition.getAsBoolean() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50);
         require(condition.getAsBoolean(), message);

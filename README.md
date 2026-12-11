@@ -156,7 +156,7 @@ captures independently.
 
 ## Verification
 
-See the [implementation roadmap](docs/IMPLEMENTATION_PLAN.md) and the
+See the [testing matrix](docs/TESTING.md), [implementation roadmap](docs/IMPLEMENTATION_PLAN.md) and the
 [media reliability baseline](docs/MEDIA_BASELINE.md) for test coverage,
 the isolated Android probe, and remaining phone checks.
 
