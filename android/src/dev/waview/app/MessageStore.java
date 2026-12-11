@@ -36,9 +36,19 @@ final class MessageStore extends SQLiteOpenHelper {
     private static final String CHAT_ROWS = "source<>'archive'";
     private static final String MEDIA_ROWS = "(media_path IS NOT NULL OR media_mime IS NOT NULL)";
     private static final String NEWEST_FIRST = " ORDER BY message_time DESC,id DESC";
-    private static final String CONVERSATIONS = "WITH conversations AS (SELECT *, "
-            + CONVERSATION_KEY + " AS conversation_key, " + FALLBACK_CHAT
-            + " AS fallback_chat FROM previews WHERE " + CHAT_ROWS + ") ";
+    private static final String GROUP_FIELDS = "source,package_name,"
+            + CONVERSATION_KEY + " AS conversation_key," + FALLBACK_CHAT + " AS fallback_chat";
+    private static final String GROUP_MATCH = CHAT_ROWS
+            + " AND source=groups.source AND package_name=groups.package_name"
+            + " AND " + CONVERSATION_KEY + "=groups.conversation_key"
+            + " AND " + FALLBACK_CHAT + "=groups.fallback_chat";
+    private static final int SEARCH_SAMPLE_SIZE = 256;
+    private static final int SEARCH_SAMPLE_MATCHES = 4;
+    private static final String SEARCH_SAMPLE = "SELECT count(*),sum(preview_count),sum(has_match) FROM ("
+            + " SELECT " + GROUP_FIELDS + ",count(*) AS preview_count,max(" + MATCH + ") AS has_match"
+            + " FROM (SELECT source,package_name,notification_key,chat,sender,body"
+            + " FROM previews ORDER BY id DESC LIMIT " + SEARCH_SAMPLE_SIZE + ")"
+            + " WHERE " + CHAT_ROWS + " GROUP BY source,package_name,conversation_key,fallback_chat)";
     static final String CHAT_INDEX = "CREATE INDEX previews_conversation ON previews(source,package_name,"
             + CONVERSATION_KEY + "," + FALLBACK_CHAT + ",message_time DESC,id DESC) WHERE " + CHAT_ROWS;
     static final String MEDIA_INDEX = "CREATE INDEX previews_media ON previews(message_time DESC,id DESC) WHERE "
@@ -248,30 +258,37 @@ final class MessageStore extends SQLiteOpenHelper {
         String query = search.trim();
         String[] args = query.isEmpty() ? pageArguments(before, limit)
                 : pageArguments(before, limit, query, query, query);
+        SQLiteDatabase db = getReadableDatabase();
+        boolean commonSearch = !query.isEmpty() && searchMatchesSample(db, query);
         List<Conversation> result = new ArrayList<>();
-        try (Cursor cursor = getReadableDatabase().rawQuery(conversationListSql(!query.isEmpty(), before != null), args)) {
+        try (Cursor cursor = db.rawQuery(conversationListSql(!query.isEmpty(), before != null, commonSearch), args)) {
             while (cursor.moveToNext()) result.add(new Conversation(cursor));
         }
         return result;
     }
 
-    static String conversationListSql(boolean searching, boolean paging) {
-        if (searching) {
-            return CONVERSATIONS + ", matches AS (SELECT DISTINCT source,package_name,conversation_key,fallback_chat"
-                    + " FROM conversations WHERE " + MATCH + ")"
-                    + " SELECT matches.source,matches.package_name,matches.conversation_key,matches.fallback_chat,"
-                    + " latest.chat,latest.sender,latest.body,latest.message_time,latest.id"
-                    + " FROM matches JOIN previews latest ON latest.id=(SELECT id FROM previews WHERE " + CHAT_ROWS
-                    + " AND source=matches.source AND package_name=matches.package_name"
-                    + " AND " + CONVERSATION_KEY + "=matches.conversation_key"
-                    + " AND " + FALLBACK_CHAT + "=matches.fallback_chat" + NEWEST_FIRST + " LIMIT 1)"
-                    + " WHERE 1=1" + olderThan(paging) + NEWEST_FIRST + " LIMIT ?";
+    private static boolean searchMatchesSample(SQLiteDatabase db, String query) {
+        // Grouped checks save work when several conversations match and many previews share a conversation.
+        // The sample only chooses the plan. Both plans search the full saved history.
+        try (Cursor sample = db.rawQuery(SEARCH_SAMPLE, new String[]{query, query, query})) {
+            if (!sample.moveToFirst() || sample.getInt(2) < SEARCH_SAMPLE_MATCHES) return false;
+            int groups = sample.getInt(0);
+            int previews = sample.getInt(1);
+            return groups * 4 <= previews * 3;
         }
-        String group = "PARTITION BY source,package_name,conversation_key,fallback_chat";
-        return CONVERSATIONS + ", ranked AS (SELECT *, row_number() OVER (" + group
-                + NEWEST_FIRST + ") AS position FROM conversations)"
-                + " SELECT source,package_name,conversation_key,fallback_chat,chat,sender,body,message_time,id"
-                + " FROM ranked WHERE position=1" + olderThan(paging) + NEWEST_FIRST + " LIMIT ?";
+    }
+
+    static String conversationListSql(boolean searching, boolean paging, boolean commonSearch) {
+        return "WITH groups AS (SELECT DISTINCT " + GROUP_FIELDS + " FROM previews WHERE " + CHAT_ROWS
+                + (searching && !commonSearch ? " AND " + MATCH : "") + ")"
+                + " SELECT groups.source,groups.package_name,groups.conversation_key,groups.fallback_chat,"
+                + " latest.chat,latest.sender,latest.body,latest.message_time,latest.id"
+                + " FROM groups JOIN previews latest ON latest.id=(SELECT id FROM previews WHERE " + GROUP_MATCH
+                + NEWEST_FIRST + " LIMIT 1)"
+                + " WHERE 1=1"
+                + (searching && commonSearch
+                        ? " AND EXISTS (SELECT 1 FROM previews WHERE " + GROUP_MATCH + " AND " + MATCH + ")" : "")
+                + olderThan(paging) + NEWEST_FIRST + " LIMIT ?";
     }
 
     List<Preview> conversationHistory(String source, String app, String key, String fallbackChat,

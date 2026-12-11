@@ -6,7 +6,8 @@ from pathlib import Path
 
 lines = Path(sys.argv[1]).read_text().splitlines()
 (home, search, history, search_history, media, photos, videos, other, storage,
- test_text, test_photos, confirm_photo, history_next, search_history_next, search_next, media_next) = (
+ test_text, test_photos, confirm_photo, history_next, search_history_next, search_next, media_next,
+ home_next, search_common, search_common_next) = (
     line for line in lines if line.startswith(("WITH ", "SELECT ")))
 store = Path("android/src/dev/waview/app/MessageStore.java").read_text()
 schema = store.split('db.execSQL("CREATE TABLE previews (', 1)[1].split(");", 1)[0]
@@ -104,4 +105,23 @@ assert [row[4] for row in db.execute(search_history_next,
         (*identity, *query, initial[5], initial[-1], 20))] == ["Old needle"]
 gallery = db.execute(media).fetchall()
 assert gallery[1:] == db.execute(media_next, (gallery[0][5], gallery[0][-1])).fetchall()
-print("Cursor paging passed: timestamp ties, search groups, history and gallery")
+home_order = db.execute(home, (100,)).fetchall()
+paged = []
+while len(paged) < len(home_order):
+    page = db.execute(home_next, (*paged[-1][-2:], 2)).fetchall() if paged else db.execute(home, (2,)).fetchall()
+    assert page, "Home pagination stopped early"
+    paged.extend(page)
+assert paged == home_order
+assert db.execute(home_next, (*paged[-1][-2:], 2)).fetchall() == []
+assert len({row[:4] for row in paged}) == len(paged), "An older preview repeated a conversation"
+assert db.execute(search, ("ee", "ee", "ee", 10)).fetchall() == db.execute(search, (*query, 10)).fetchall()
+preview("com.whatsapp:wild", "com.whatsapp", "Symbols", "Exactly 5%_ saved", 24)
+assert [row[2] for row in db.execute(search, ("%_", "%_", "%_", 10))] == ["com.whatsapp:wild"]
+for text in ("needle", "absent", "ee", "%_", "team", "SENDER"):
+    args = (text,) * 3
+    expected = db.execute(search, (*args, 100)).fetchall()
+    assert db.execute(search_common, (*args, 100)).fetchall() == expected
+    if expected:
+        anchor = expected[0][-2:]
+        assert db.execute(search_common_next, (*args, *anchor, 100)).fetchall() == expected[1:]
+print("Cursor paging passed: timestamp ties, Home, both search plans, history and gallery")

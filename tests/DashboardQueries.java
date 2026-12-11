@@ -2,8 +2,8 @@ package dev.waview.app;
 
 public final class DashboardQueries {
     public static void main(String[] args) {
-        System.out.println(MessageStore.conversationListSql(false, false));
-        System.out.println(MessageStore.conversationListSql(true, false));
+        System.out.println(MessageStore.conversationListSql(false, false, false));
+        System.out.println(MessageStore.conversationListSql(true, false, false));
         System.out.println(MessageStore.historySql(false, false));
         System.out.println(MessageStore.historySql(true, false));
         for (MessageStore.AttachmentType type : MessageStore.AttachmentType.values()) {
@@ -15,8 +15,11 @@ public final class DashboardQueries {
         System.out.println(MessageStore.setupPhotosSql(true));
         System.out.println(MessageStore.historySql(false, true));
         System.out.println(MessageStore.historySql(true, true));
-        System.out.println(MessageStore.conversationListSql(true, true));
+        System.out.println(MessageStore.conversationListSql(true, true, false));
         System.out.println(MessageStore.attachmentsSql(MessageStore.AttachmentType.ALL, true));
+        System.out.println(MessageStore.conversationListSql(false, true, false));
+        System.out.println(MessageStore.conversationListSql(true, false, true));
+        System.out.println(MessageStore.conversationListSql(true, true, true));
         System.out.println(MessageStore.CHAT_INDEX);
         System.out.println(MessageStore.MEDIA_INDEX);
         check(SetupCheck.captureStatus(false, true, false).equals("Notification access is off."));

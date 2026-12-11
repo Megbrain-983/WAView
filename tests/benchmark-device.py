@@ -12,6 +12,7 @@ PROBE = "dev.waview.probe"
 ACTIVITY = f"{PROBE}/dev.waview.app.MainActivity"
 INSTRUMENTATION = f"{PROBE}/dev.waview.app.MediaProbe"
 RUNS = 20
+MAX_UNREPORTED_LAUNCHES = 5
 
 
 def shell(*args, timeout=15):
@@ -23,19 +24,26 @@ def shell(*args, timeout=15):
 def collect_startup():
     launches = []
     resident = []
-    for run in range(RUNS):
+    unreported = 0
+    while len(launches) < RUNS:
         output = shell("am", "start", "-W", "-S", "-n", ACTIVITY)
         duration = re.search(r"^TotalTime:\s+(\d+)", output, re.M)
+        if "Status: ok" in output and "LaunchState: UNKNOWN (0)" in output and not duration:
+            unreported += 1
+            if unreported <= MAX_UNREPORTED_LAUNCHES:
+                continue
         if "Status: ok" not in output or "LaunchState: COLD" not in output or not duration:
-            raise RuntimeError(f"Expected a cold probe launch, run {run + 1}: {output.strip()}")
+            raise RuntimeError(f"Expected a cold probe launch, sample {len(launches) + 1}: {output.strip()}")
         launches.append(int(duration.group(1)))
-        if (run + 1) % 4 == 0:
+        if len(launches) % 4 == 0:
             time.sleep(2)
             output = shell("dumpsys", "meminfo", PROBE)
             pss = re.search(r"TOTAL PSS:\s+(\d+)", output)
             if not pss:
                 raise RuntimeError("Could not read total PSS for the probe")
             resident.append(int(pss.group(1)))
+    if unreported:
+        print(f"Retried {unreported} launches without a reported initial display", flush=True)
     p95 = sorted(launches)[math.ceil(.95 * len(launches)) - 1]
     print(f"Cold am start -W p50={statistics.median(launches):g} ms p95={p95} ms", flush=True)
     print(f"Resident PSS median={statistics.median(resident) / 1024:.1f} MiB "

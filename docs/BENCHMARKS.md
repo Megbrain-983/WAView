@@ -103,3 +103,53 @@ longer-duration comparison with per-UID Android battery stats or an external
 meter is still needed for direct battery results. For Stage 5B, compare
 against the device table on the same phone under similar conditions and
 investigate changes above 10% before attributing them to code.
+
+## Stage 5B query optimization
+
+Home reads distinct conversation identities from the existing index and fetches
+each group's latest preview before applying the page cursor. Search checks up
+to 256 recently inserted previews to choose between two full-history query
+plans. The grouped plan is used when at least four sampled conversations match
+and repeat previews account for at least a quarter of the sample. Both plans
+preserve literal substring matches, show the latest preview in each matched
+conversation, and use the same timestamp and row ID ordering.
+
+The Moto G84 tuning run used Android SQLite 3.44.5 and 100,000 synthetic
+previews. The grouped search reduced median query time from 234.80 to 89.18 ms
+for the representative term, but increased zero-result search from 222.21 to
+296.47 ms. A host fixture with one preview per conversation also showed a
+regression with unconditional grouping. These results motivated the sample
+checks. [SQLite query-plan reference](https://www.sqlite.org/eqp.html)
+
+### Stage 5B Moto G84 results
+
+Same workloads and device as Stage 5A, with USB connected. The battery
+temperature at the beginning was 31.8 °C. The signed APK was 233,967 bytes.
+
+| Metric | 10,000 previews, p50 / p95 | 100,000 previews, p50 / p95 |
+|---|---:|---:|
+| Cold initial display | 528.5 / 700 ms | 374 / 549 ms |
+| Home query | 6.62 / 6.76 ms | 29.33 / 29.71 ms |
+| Search query | 20.06 / 20.43 ms | 90.95 / 95.43 ms |
+| First history page | 0.60 / 0.63 ms | 0.73 / 0.84 ms |
+| Deep history page | 0.61 / 0.66 ms | 0.74 / 0.82 ms |
+| Search input to results pre-draw | 248.84 / 301.33 ms | 298.74 / 372.75 ms |
+
+Median resident PSS was 63.4 MiB at 10,000 rows and 63.3 MiB at 100,000 rows.
+One 100,000-row launch produced no Android display timing. The harness
+retried it and collected 20 reported cold launches.
+
+At 10,000 rows, search SQL improved while input-to-layout p95 rose from
+252 to 301 ms. An earlier Stage 5B run measured 271 ms. Initial display was
+also variable across repetitions, with 10,000-row medians of 395.5 and
+528.5 ms. The history SQL is identical across revisions, and the observed
+100,000-row history timings remained below 1 ms. These comparisons leave
+small-history rendering and startup variance open for further measurement.
+
+The two 15-second capture windows used 410 and 289 ms of process CPU, up
+from 205 and 196 ms in the recorded Stage 5A run. Idle windows used 9 and
+2 ms. An earlier Stage 5A trial measured 397 and 379 ms of burst CPU. The
+capture workload runs after the dashboard closes and uses the same capture
+and history code across revisions. The burst CPU samples vary across runs
+and do not establish a change in battery drain. Direct battery verification
+remains open because the phone stayed USB-powered.
