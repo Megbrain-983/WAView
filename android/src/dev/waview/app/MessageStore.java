@@ -611,7 +611,13 @@ final class MessageStore extends SQLiteOpenHelper {
         } finally {
             db.endTransaction();
         }
-        if (!(clearFiles(mediaDir) & clearFiles(archiveDir))) {
+        boolean stagingCleared;
+        try {
+            stagingCleared = MediaFiles.clearStaging(cacheDir);
+        } catch (IOException failure) {
+            stagingCleared = false;
+        }
+        if (!(clearFiles(mediaDir) & clearFiles(archiveDir) & stagingCleared)) {
             throw new IllegalStateException("Some saved media could not be removed");
         }
     }

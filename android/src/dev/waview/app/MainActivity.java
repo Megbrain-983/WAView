@@ -18,10 +18,12 @@ import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedWriter;
 import java.io.File;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
@@ -35,9 +37,11 @@ public final class MainActivity extends Activity {
     private static final int ARCHIVE_FOLDER = 4;
     private static final int BACKUP_CREATE = 5;
     private static final int BACKUP_RESTORE = 6;
+    private static final int EXPORT_CONVERSATION = 7;
     private Dashboard dashboard;
     private boolean resumed;
     private String pendingMediaPath;
+    private String[] pendingConversationExport;
 
     private final Runnable changed = () -> dashboard.refresh();
 
@@ -48,6 +52,7 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         if (savedInstanceState != null) {
             pendingMediaPath = savedInstanceState.getString("pending_media_path");
+            pendingConversationExport = savedInstanceState.getStringArray("pending_conversation_export");
         }
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
@@ -83,6 +88,7 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(state);
         dashboard.save(state);
         state.putString("pending_media_path", pendingMediaPath);
+        state.putStringArray("pending_conversation_export", pendingConversationExport);
     }
 
     @Override
@@ -218,9 +224,7 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Clear", (dialog, which) -> {
                     CaptureService.STORAGE.execute(() -> {
                         try {
-                            CaptureService.discardPendingCaptures();
-                            MediaArchive.disable(this);
-                            MessageStore.get(this).clear();
+                            CaptureService.clearSavedData(this);
                             runOnUiThread(() -> {
                                 dashboard.cleared();
                             });
@@ -293,11 +297,32 @@ public final class MainActivity extends Activity {
     }
 
     void chooseExport() {
+        openExportPicker(EXPORT, "waview-previews.jsonl");
+    }
+
+    void chooseConversationExport(String source, String app, String key, String fallbackChat) {
+        if (source == null || app == null || key == null || fallbackChat == null || pendingConversationExport != null) {
+            toast("Select the conversation again");
+            return;
+        }
+        pendingConversationExport = new String[]{source, app, key, fallbackChat};
+        if (!openExportPicker(EXPORT_CONVERSATION, "waview-conversation.jsonl")) {
+            pendingConversationExport = null;
+        }
+    }
+
+    private boolean openExportPicker(int request, String filename) {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/x-ndjson");
-        intent.putExtra(Intent.EXTRA_TITLE, "waview-previews.jsonl");
-        startActivityForResult(intent, EXPORT);
+        intent.putExtra(Intent.EXTRA_TITLE, filename);
+        try {
+            startActivityForResult(intent, request);
+            return true;
+        } catch (android.content.ActivityNotFoundException failure) {
+            toast("No file picker is available");
+            return false;
+        }
     }
 
     void chooseImport() {
@@ -337,12 +362,14 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request, result, data);
         String mediaPath = request == SAVE_MEDIA ? pendingMediaPath : null;
         if (request == SAVE_MEDIA) pendingMediaPath = null;
+        String[] conversation = request == EXPORT_CONVERSATION ? pendingConversationExport : null;
+        if (request == EXPORT_CONVERSATION) pendingConversationExport = null;
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        handleDocument(request, uri, mediaPath);
+        handleDocument(request, uri, mediaPath, conversation);
     }
 
-    private void handleDocument(int request, Uri uri, String mediaPath) {
+    private void handleDocument(int request, Uri uri, String mediaPath, String[] conversation) {
         if (request == SAVE_MEDIA) {
             if (mediaPath == null) toast("Select the attachment again");
             else MediaExport.save(this, mediaPath, uri);
@@ -389,38 +416,49 @@ public final class MainActivity extends Activity {
             });
             return;
         }
-        if (request != EXPORT) return;
+        if (request != EXPORT && request != EXPORT_CONVERSATION) return;
+        if (request == EXPORT_CONVERSATION && (conversation == null || conversation.length != 4)) {
+            toast("Select the conversation again");
+            return;
+        }
         CaptureService.STORAGE.execute(() -> {
             try (OutputStream stream = getContentResolver().openOutputStream(uri, "wt")) {
                 if (stream == null) {
                     throw new IllegalStateException("No export stream");
                 }
-                try (BufferedWriter writer = new BufferedWriter(
-                        new OutputStreamWriter(stream, StandardCharsets.UTF_8))) {
-                    for (MessageStore.Preview row : MessageStore.get(this).find("", 0)) {
-                        JSONObject object = new JSONObject();
-                        object.put("app", row.packageName);
-                        object.put("chat", row.chat);
-                        object.put("sender", row.sender);
-                        object.put("text", row.body);
-                        object.put("message_time_ms", row.messageTime);
-                        object.put("captured_at_ms", row.capturedAt);
-                        object.put("source", row.source);
-                        if (row.mediaPath != null || row.mediaMime != null) {
-                            object.put("media_mime", row.mediaMime == null
-                                    ? "application/octet-stream" : row.mediaMime);
-                            object.put("media_available",
-                                    row.mediaPath != null && new File(row.mediaPath).isFile());
-                        }
-                        writer.write(object.toString());
-                        writer.newLine();
-                    }
-                }
-                runOnUiThread(() -> toast("Export saved"));
-            } catch (Exception failure) {
+                writePreviewExport(MessageStore.get(this), stream, conversation);
+            } catch (IOException | JSONException | RuntimeException failure) {
                 runOnUiThread(() -> toast("Export failed"));
+                return;
             }
+            runOnUiThread(() -> toast("Export saved"));
         });
+    }
+
+    static void writePreviewExport(MessageStore store, OutputStream stream, String[] conversation)
+            throws IOException, JSONException {
+        BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(stream, StandardCharsets.UTF_8));
+        for (MessageStore.Preview row : conversation == null ? store.find("", 0)
+                : store.conversationHistory(conversation[0], conversation[1], conversation[2],
+                        conversation[3], "", null, -1)) {
+            JSONObject object = new JSONObject();
+            object.put("app", row.packageName);
+            object.put("chat", row.chat);
+            object.put("sender", row.sender);
+            object.put("text", row.body);
+            object.put("message_time_ms", row.messageTime);
+            object.put("captured_at_ms", row.capturedAt);
+            object.put("source", row.source);
+            if (row.mediaPath != null || row.mediaMime != null) {
+                object.put("media_mime", row.mediaMime == null
+                        ? "application/octet-stream" : row.mediaMime);
+                object.put("media_available",
+                        row.mediaPath != null && new File(row.mediaPath).isFile());
+            }
+            writer.write(object.toString());
+            writer.newLine();
+        }
+        writer.flush();
     }
 
     private void toast(String message) {

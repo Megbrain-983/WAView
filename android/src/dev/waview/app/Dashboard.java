@@ -251,8 +251,11 @@ final class Dashboard {
             activity.chooseImport();
             return true;
         });
-        popup.getMenu().add("Export saved previews").setOnMenuItemClickListener(item -> {
-            activity.chooseExport();
+        boolean conversation = page == HISTORY;
+        popup.getMenu().add(conversation ? "Export this conversation" : "Export all saved previews")
+                .setOnMenuItemClickListener(item -> {
+            if (conversation) activity.chooseConversationExport(historySource, historyApp, historyKey, historyFallback);
+            else activity.chooseExport();
             return true;
         });
         popup.getMenu().add("Refresh").setOnMenuItemClickListener(item -> {
@@ -558,7 +561,7 @@ final class Dashboard {
         LinearLayout transfer = settingsCard(content);
         action(transfer, "Import ZIP", activity::chooseImport);
         transfer.addView(ui.divider());
-        action(transfer, "Export saved previews", activity::chooseExport);
+        action(transfer, "Export all saved previews", activity::chooseExport);
         transfer.addView(ui.divider());
         action(transfer, "Create encrypted backup", () -> activity.chooseBackup(false));
         transfer.addView(ui.divider());

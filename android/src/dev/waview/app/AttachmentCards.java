@@ -1,10 +1,15 @@
 package dev.waview.app;
 
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.ThumbnailUtils;
+import android.os.PersistableBundle;
+import android.view.ActionMode;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.util.LruCache;
 import android.util.Size;
 import android.view.Gravity;
@@ -161,6 +166,19 @@ final class AttachmentCards {
             content.addView(header);
             body = ui.text("", CalmUi.BODY, ui.palette.text);
             body.setTextIsSelectable(!mediaScreen);
+            if (!mediaScreen) body.setCustomSelectionActionModeCallback(new ActionMode.Callback() {
+                @Override public boolean onCreateActionMode(ActionMode mode, Menu menu) { return true; }
+                @Override public boolean onPrepareActionMode(ActionMode mode, Menu menu) { return false; }
+                @Override public void onDestroyActionMode(ActionMode mode) {}
+                @Override public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                    if (item.getItemId() != android.R.id.copy) return false;
+                    int start = Math.min(body.getSelectionStart(), body.getSelectionEnd());
+                    int end = Math.max(body.getSelectionStart(), body.getSelectionEnd());
+                    if (start >= 0 && end > start) copyPreview(body.getText().subSequence(start, end));
+                    mode.finish();
+                    return true;
+                }
+            });
             if (mediaScreen) {
                 body.setMaxLines(2);
                 body.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -244,8 +262,7 @@ final class AttachmentCards {
             PopupMenu popup = new PopupMenu(activity, anchor);
             if (!preview.body.isEmpty()) {
                 popup.getMenu().add("Copy saved preview").setOnMenuItemClickListener(item -> {
-                    activity.getSystemService(ClipboardManager.class).setPrimaryClip(
-                            ClipData.newPlainText("Saved preview", preview.body));
+                    copyPreview(preview.body);
                     return true;
                 });
             }
@@ -266,6 +283,18 @@ final class AttachmentCards {
             image.setImageBitmap(bitmap);
             image.setVisibility(VISIBLE);
         }
+    }
+
+    private void copyPreview(CharSequence text) {
+        activity.getSystemService(ClipboardManager.class).setPrimaryClip(sensitivePreviewClip(text));
+    }
+
+    static ClipData sensitivePreviewClip(CharSequence text) {
+        ClipData clip = ClipData.newPlainText("Saved preview", text);
+        PersistableBundle extras = new PersistableBundle();
+        extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+        clip.getDescription().setExtras(extras);
+        return clip;
     }
 
     private static Bitmap videoThumbnail(String path) {

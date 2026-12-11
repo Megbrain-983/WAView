@@ -5,6 +5,7 @@ import android.app.NotificationManager;
 import android.app.Person;
 import android.content.ComponentName;
 import android.content.ContentResolver;
+import android.content.Context;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
@@ -15,9 +16,11 @@ import android.util.Log;
 
 import java.io.File;
 import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -35,13 +38,27 @@ public final class CaptureService extends NotificationListenerService {
     static final ExecutorService STORAGE = Executors.newSingleThreadExecutor();
     private static final AtomicLong GENERATION = new AtomicLong();
     static volatile boolean connected;
+    private static volatile boolean clearing;
 
     static void discardPendingCaptures() {
         GENERATION.incrementAndGet();
     }
 
+    // Runs on the storage executor with all final attachment writes.
+    static void clearSavedData(Context context) {
+        clearing = true;
+        discardPendingCaptures();
+        try {
+            MediaArchive.disable(context);
+            MessageStore.get(context).clear();
+        } finally {
+            discardPendingCaptures();
+            clearing = false;
+        }
+    }
+
     private boolean captureAllowed(long generation) {
-        return connected && GENERATION.get() == generation && !CapturePrivacy.paused(this)
+        return !clearing && connected && GENERATION.get() == generation && !CapturePrivacy.paused(this)
                 && getSystemService(NotificationManager.class)
                 .isNotificationListenerAccessGranted(new ComponentName(this, CaptureService.class));
     }
@@ -82,14 +99,14 @@ public final class CaptureService extends NotificationListenerService {
 
     @Override
     public void onNotificationPosted(StatusBarNotification posted) {
-        if (!connected || posted == null || CapturePrivacy.paused(this)) {
+        long generation = GENERATION.get();
+        if (clearing || !connected || posted == null || CapturePrivacy.paused(this)) {
             return;
         }
         String packageName = posted.getPackageName();
         if (!"com.whatsapp".equals(packageName) && !"com.whatsapp.w4b".equals(packageName)) {
             return;
         }
-        long generation = GENERATION.get();
         try {
             if (!isBackgroundStatus(posted.getNotification()) && MediaArchive.configured(this)) {
                 MediaArchive.request(this, 2000, null);
@@ -231,9 +248,17 @@ public final class CaptureService extends NotificationListenerService {
                 if (!directory.isDirectory() && !directory.mkdirs()) {
                     throw new IOException("Cannot create media storage");
                 }
-                target = File.createTempFile("notification-", ".bin", directory);
-                try (FileOutputStream output = new FileOutputStream(target)) {
-                    bytes = ChatImport.copy(input, output, ChatImport.FILE_LIMIT);
+                target = MediaFiles.stage(directory, "notification-", ".bin", current);
+                if (target == null) {
+                    outcome = CANCELLED;
+                    return unavailable;
+                }
+                try (OutputStream output = Files.newOutputStream(target.toPath(), StandardOpenOption.WRITE)) {
+                    bytes = ChatImport.copy(input, output, ChatImport.FILE_LIMIT, current);
+                }
+                if (!current.getAsBoolean()) {
+                    outcome = CANCELLED;
+                    return unavailable;
                 }
                 if (bytes == 0) {
                     outcome = EMPTY;

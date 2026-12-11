@@ -13,11 +13,12 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -324,12 +325,13 @@ final class MediaArchive {
                 quotaReached = true;
                 continue;
             }
-            File staged = File.createTempFile("archive-", ".part", staging);
+            File staged = MediaFiles.stage(staging, "archive-", ".part", current);
+            if (staged == null) return;
             try {
                 Uri source = DocumentsContract.buildDocumentUriUsingTree(tree, file.id);
                 long bytes;
                 try (InputStream input = resolver.openInputStream(source);
-                     OutputStream output = new FileOutputStream(staged)) {
+                     OutputStream output = Files.newOutputStream(staged.toPath(), StandardOpenOption.WRITE)) {
                     if (input == null) throw new CopyRejected(NO_STREAM);
                     bytes = copyComplete(input, output, file.size, (int) Math.min(FILE_LIMIT, remaining),
                             current);

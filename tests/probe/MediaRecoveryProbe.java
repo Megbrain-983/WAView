@@ -112,6 +112,34 @@ final class MediaRecoveryProbe {
             }
             require(store.archivedKeys().contains(ARCHIVE_KEY), "Recovery deleted referenced archive media");
 
+            File notificationStaging = new File(context.getCacheDir(), "notification-media");
+            File archiveStaging = new File(context.getCacheDir(), "media-archive");
+            File oldNotification = new File(notificationStaging, "notification-910011.bin");
+            File oldArchive = new File(archiveStaging, "archive-910011.part");
+            File unrelated = new File(archiveStaging, "unmanaged.note");
+            write(oldNotification, ProbeProvider.SAMPLE);
+            write(oldArchive, ProbeProvider.SAMPLE);
+            write(unrelated, ProbeProvider.SAMPLE);
+
+            java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+            MainActivity.writePreviewExport(store, output, new String[]{"import", "import",
+                    imported.get(0).notificationKey.substring(0, 71), ""});
+            String[] exported = output.toString("UTF-8").trim().split("\\R");
+            require(exported.length == 2, "Conversation export included rows outside the selected chat");
+            for (String line : exported) {
+                require(new org.json.JSONObject(line).getString("text").contains(IMPORT_TEXT),
+                        "Conversation export contained unrelated text");
+            }
+            output.reset();
+            MainActivity.writePreviewExport(store, output, null);
+            require(output.toString("UTF-8").contains("Synthetic archive recovery"),
+                    "Global export skipped archive entries");
+
+            android.content.ClipData clip = AttachmentCards.sensitivePreviewClip("Synthetic preview");
+            require(clip.getDescription().getExtras().getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE)
+                            && "Synthetic preview".contentEquals(clip.getItemAt(0).getText()),
+                    "Copied preview lost its content or its sensitive flag");
+
             File blocker = new File(media, "blocked/child");
             write(blocker, ProbeProvider.SAMPLE);
             try {
@@ -123,6 +151,11 @@ final class MediaRecoveryProbe {
             require(blocker.delete(), "Could not remove the synthetic delete blocker");
             store.clear();
             require(media.list().length == 0 && archive.list().length == 0, "Clear retry left media behind");
+            require(!oldNotification.exists() && !oldArchive.exists(), "Clear left interrupted media copies");
+            require(unrelated.isFile(), "Clear deleted an unmanaged cache file");
+            require(MediaFiles.stage(archiveStaging, "archive-", ".part", () -> false) == null,
+                    "Invalidated copy recreated staging");
+            Files.deleteIfExists(unrelated.toPath());
             return null;
         }).get(10, TimeUnit.SECONDS);
     }
