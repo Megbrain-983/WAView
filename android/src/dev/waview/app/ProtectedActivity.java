@@ -10,6 +10,8 @@ import android.graphics.Insets;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
 import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.view.Gravity;
 import android.view.View;
@@ -32,16 +34,22 @@ import static android.hardware.biometrics.BiometricManager.Authenticators.DEVICE
 abstract class ProtectedActivity extends Activity {
     static final String LOCK_SETTINGS = "app_lock";
     static final String LOCK_ENABLED = "enabled";
-    private static final int AUTHENTICATORS = BIOMETRIC_STRONG | DEVICE_CREDENTIAL;
+    private static final long AUTH_TIMEOUT_MS = 45_000;
     // Activities in the same foreground visit share one authentication.
     private static final Set<ProtectedActivity> started = new HashSet<>();
     private static boolean authenticated;
 
     private View content, lockScreen;
     private TextView lockDetail;
-    private Button unlockButton;
+    private Button unlockButton, biometricButton;
     private boolean contentAllowed, resumed;
     private CancellationSignal prompt;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable authTimeout = () -> {
+        if (prompt == null) return;
+        cancelPrompt();
+        authError("Android authentication timed out. Try unlocking again.");
+    };
     private Runnable confirmed, deferred;
     private AlertDialog dialog;
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
@@ -75,11 +83,11 @@ abstract class ProtectedActivity extends Activity {
         ui.pad(lockDetail, 0, 10, 0, 16);
         panel.addView(lockDetail);
         unlockButton = ui.button("Unlock WAView", ui.palette.tint);
-        unlockButton.setOnClickListener(button -> authenticate("Unlock WAView", () -> {
-            authenticated = true;
-            updateStarted();
-        }));
+        unlockButton.setOnClickListener(button -> authenticate("Unlock WAView", primaryAuthenticator(), this::unlock));
         panel.addView(unlockButton);
+        biometricButton = ui.button("Use biometrics", ui.palette.surface);
+        biometricButton.setOnClickListener(button -> authenticate("Unlock WAView", BIOMETRIC_STRONG, this::unlock));
+        panel.addView(biometricButton);
         cover.addView(panel, new ScrollView.LayoutParams(-1, -2));
         cover.setOnApplyWindowInsetsListener((ignored, insets) -> {
             Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -91,6 +99,11 @@ abstract class ProtectedActivity extends Activity {
         setContentView(frame);
         // SCREEN_OFF is a protected Android broadcast.
         registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+    }
+
+    private void unlock() {
+        authenticated = true;
+        updateStarted();
     }
 
     final boolean hasContentAccess() {
@@ -108,6 +121,8 @@ abstract class ProtectedActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        biometricButton.setVisibility(androidAuthenticationAvailable(DEVICE_CREDENTIAL)
+                && androidAuthenticationAvailable(BIOMETRIC_STRONG) ? View.VISIBLE : View.GONE);
         if (!getSystemService(PowerManager.class).isInteractive()) lockVisit();
         else renderLock();
         if (confirmed != null) {
@@ -140,7 +155,7 @@ abstract class ProtectedActivity extends Activity {
     final void toggleAppLock() {
         if (!contentAllowed || !resumed) return;
         boolean enable = !lockEnabled(this);
-        authenticate(enable ? "Turn on WAView app lock" : "Turn off WAView app lock", () -> {
+        authenticate(enable ? "Turn on WAView app lock" : "Turn off WAView app lock", primaryAuthenticator(), () -> {
             if (!getSharedPreferences(LOCK_SETTINGS, MODE_PRIVATE).edit()
                     .putBoolean(LOCK_ENABLED, enable).commit()) {
                 toastLock("Could not save the app lock setting.");
@@ -214,22 +229,28 @@ abstract class ProtectedActivity extends Activity {
         }
     }
 
-    private void authenticate(String title, Runnable success) {
+    int primaryAuthenticator() {
+        return androidAuthenticationAvailable(DEVICE_CREDENTIAL) ? DEVICE_CREDENTIAL : BIOMETRIC_STRONG;
+    }
+
+    private void authenticate(String title, int authenticator, Runnable success) {
         if (!resumed || prompt != null) return;
-        if (!androidAuthenticationAvailable()) {
+        if (!androidAuthenticationAvailable(authenticator)) {
             authError("Android authentication is unavailable. Check your device screen lock and try again.");
             return;
         }
         CancellationSignal session = new CancellationSignal();
         prompt = session;
         unlockButton.setEnabled(false);
+        biometricButton.setEnabled(false);
+        mainHandler.postDelayed(authTimeout, AUTH_TIMEOUT_MS);
         Runnable onSuccess = () -> {
             if (!getSystemService(PowerManager.class).isInteractive()) return;
             success.run();
             runDeferred();
         };
         try {
-            showAndroidPrompt(title, session, new BiometricPrompt.AuthenticationCallback() {
+            showAndroidPrompt(title, authenticator, session, new BiometricPrompt.AuthenticationCallback() {
                 @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
                     if (prompt != session) return;
                     finishPrompt();
@@ -249,23 +270,28 @@ abstract class ProtectedActivity extends Activity {
         }
     }
 
-    boolean androidAuthenticationAvailable() {
-        return getSystemService(BiometricManager.class).canAuthenticate(AUTHENTICATORS)
+    boolean androidAuthenticationAvailable(int authenticator) {
+        return getSystemService(BiometricManager.class).canAuthenticate(authenticator)
                 == BiometricManager.BIOMETRIC_SUCCESS;
     }
 
-    void showAndroidPrompt(String title, CancellationSignal session,
+    void showAndroidPrompt(String title, int authenticator, CancellationSignal session,
                            BiometricPrompt.AuthenticationCallback callback) {
-        new BiometricPrompt.Builder(this)
+        BiometricPrompt.Builder builder = new BiometricPrompt.Builder(this)
                 .setTitle(title)
-                .setAllowedAuthenticators(AUTHENTICATORS)
-                .build()
-                .authenticate(session, getMainExecutor(), callback);
+                .setAllowedAuthenticators(authenticator);
+        if (authenticator == BIOMETRIC_STRONG) {
+            builder.setNegativeButton("Cancel", getMainExecutor(), (dialog, which) ->
+                    callback.onAuthenticationError(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, ""));
+        }
+        builder.build().authenticate(session, getMainExecutor(), callback);
     }
 
     private void finishPrompt() {
+        mainHandler.removeCallbacks(authTimeout);
         prompt = null;
         unlockButton.setEnabled(true);
+        biometricButton.setEnabled(true);
     }
 
     private void cancelPrompt() {

@@ -9,6 +9,7 @@ public final class LockProbeActivity extends ProtectedActivity {
     TextView specimen;
     BiometricPrompt.AuthenticationCallback challenge;
     boolean available = true;
+    int requestedAuthenticator;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -17,12 +18,13 @@ public final class LockProbeActivity extends ProtectedActivity {
         setProtectedContent(specimen);
     }
 
-    @Override boolean androidAuthenticationAvailable() {
+    @Override boolean androidAuthenticationAvailable(int authenticator) {
         return available;
     }
 
-    @Override void showAndroidPrompt(String title, CancellationSignal session,
+    @Override void showAndroidPrompt(String title, int authenticator, CancellationSignal session,
                                      BiometricPrompt.AuthenticationCallback callback) {
+        requestedAuthenticator = authenticator;
         challenge = callback;
     }
 }

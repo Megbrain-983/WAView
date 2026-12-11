@@ -69,12 +69,12 @@ final class LockProbe {
             instrumentation.runOnMainSync(() -> {
                 checkSecure(main);
                 require(!main.hasContentAccess(), "Dashboard starts visible with app lock enabled");
-                if (main.androidAuthenticationAvailable()) {
+                if (main.androidAuthenticationAvailable(main.primaryAuthenticator())) {
                     require(unlockButton(main.getWindow().getDecorView()).performClick(),
                             "Dashboard did not open Android authentication");
                 }
             });
-            boolean available = main.androidAuthenticationAvailable();
+            boolean available = main.androidAuthenticationAvailable(main.primaryAuthenticator());
             if (available) {
                 UiAutomation automation = instrumentation.getUiAutomation();
                 long deadline = SystemClock.elapsedRealtime() + 5000;
@@ -132,7 +132,11 @@ final class LockProbe {
         checkLocked(activity);
         require(writes.get() == 0, "Export started before authentication");
 
-        unlock(activity).onAuthenticationError(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, "");
+        BiometricPrompt.AuthenticationCallback canceled = unlock(activity);
+        require(activity.requestedAuthenticator == android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                "Default unlock did not go directly to the device credential");
+        canceled.onAuthenticationError(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, "");
+        canceled.onAuthenticationSucceeded(null);
         checkLocked(activity);
         require(writes.get() == 0, "Canceled authentication started export");
         unlock(activity).onAuthenticationSucceeded(null);

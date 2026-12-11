@@ -57,7 +57,8 @@ access controls, or turn on app lock. See the [privacy policy](PRIVACY.md) and
   The filters use the current state of the files, including missing or empty
   copies. Tap **Load more** for older results. Export includes all saved rows.
 - Turn on **Settings → Privacy → Turn on app lock** to protect history and media
-  with a supported biometric or your Android PIN, pattern, or password. WAView
+  with your Android PIN, pattern, or password. Use **Use biometrics** on the
+  lock screen when available. WAView
   locks when it leaves the foreground or the screen turns off. When app lock is
   on, screenshots and Recents previews are hidden, and saving files outside WAView
   requires confirmation after the file picker. Capture continues in the background.
