@@ -1,5 +1,6 @@
 package dev.waview.app;
 
+import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.content.ComponentName;
@@ -27,7 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.util.Date;
 
-public final class MainActivity extends ProtectedActivity {
+public final class MainActivity extends Activity {
     private static final int EXPORT = 1;
     private static final int IMPORT = 2;
     private static final int SAVE_MEDIA = 3;
@@ -65,14 +66,14 @@ public final class MainActivity extends ProtectedActivity {
             dashboard.setImeVisible(insets.isVisible(WindowInsets.Type.ime()));
             return insets;
         });
-        setProtectedContent(root);
+        setContentView(root);
         root.requestFocus();
         // The content view must exist before asking for its insets controller.
         root.post(() -> appearance.applySystemBars(root));
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
-                        if (!hasContentAccess() || !dashboard.goBack()) finish();
+                        if (!dashboard.goBack()) finish();
                     });
         }
     }
@@ -93,22 +94,15 @@ public final class MainActivity extends ProtectedActivity {
             StorageRetention.ensureJob(this);
             StorageRetention.runIfDue(this, System.currentTimeMillis());
         });
-        if (hasContentAccess()) startDashboard();
+        startDashboard();
         checkArchive();
     }
 
     @Override
     protected void onPause() {
         resumed = false;
-        if (hasContentAccess()) stopDashboard();
+        stopDashboard();
         super.onPause();
-    }
-
-    @Override
-    void onContentAccessChanged(boolean allowed) {
-        if (!resumed) return;
-        if (allowed) startDashboard();
-        else stopDashboard();
     }
 
     private void startDashboard() {
@@ -122,13 +116,8 @@ public final class MainActivity extends ProtectedActivity {
     }
 
     @Override
-    void onLockSettingChanged() {
-        dashboard.updateLockLabel();
-    }
-
-    @Override
     public void onBackPressed() {
-        if (!hasContentAccess() || !dashboard.goBack()) super.onBackPressed();
+        if (!dashboard.goBack()) super.onBackPressed();
     }
 
     void notificationAccess() {
@@ -158,7 +147,7 @@ public final class MainActivity extends ProtectedActivity {
     }
 
     void showPrivacyInformation() {
-        showPrivateDialog(new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this)
                 .setTitle("Privacy")
                 .setMessage("WAView saves WhatsApp previews and copies on this device. "
                         + "Pause capture to stop automatic saving. Use Android settings to revoke "
@@ -166,7 +155,7 @@ public final class MainActivity extends ProtectedActivity {
                         + "Existing history stays available when capture is paused or access is revoked. "
                         + "Use Clear data to remove WAView's saved history and copies.")
                 .setPositiveButton("Done", null)
-                .create());
+                .show();
     }
 
     void chooseAppearance() {
@@ -174,7 +163,7 @@ public final class MainActivity extends ProtectedActivity {
         AppAppearance[] choices = AppAppearance.values();
         CharSequence[] labels = new CharSequence[choices.length];
         for (int index = 0; index < choices.length; index++) labels[index] = choices[index].label;
-        showPrivateDialog(new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this)
                 .setTitle("Theme")
                 .setSingleChoiceItems(labels, current.ordinal(), (dialog, index) -> {
                     dialog.dismiss();
@@ -183,7 +172,7 @@ public final class MainActivity extends ProtectedActivity {
                     recreate();
                 })
                 .setNegativeButton("Cancel", null)
-                .create());
+                .show();
     }
 
     void updateCaptureStatus() {
@@ -221,7 +210,7 @@ public final class MainActivity extends ProtectedActivity {
     }
 
     void confirmClear() {
-        showPrivateDialog(new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this)
                 .setTitle("Clear all saved previews?")
                 .setMessage("This permanently removes WAView history and archived copies, "
                         + "and turns off the media archive.")
@@ -242,7 +231,7 @@ public final class MainActivity extends ProtectedActivity {
                             });
                         }
                     });
-                }).create());
+                }).show();
     }
 
     void showArchiveSettings() {
@@ -282,17 +271,16 @@ public final class MainActivity extends ProtectedActivity {
             if (!paused) {
                 dialog.setNeutralButton("Check now", (ignored, which) ->
                         MediaArchive.request(this, 0, () -> runOnUiThread(() -> {
-                            if (!isFinishing() && !isDestroyed() && resumed && hasContentAccess()) showArchiveSettings();
+                            if (!isFinishing() && !isDestroyed() && resumed) showArchiveSettings();
                         })));
             }
         } else {
             dialog.setNegativeButton("Close", null);
         }
-        showPrivateDialog(dialog.create());
+        dialog.show();
     }
 
     void chooseArchiveFolder() {
-        if (!hasContentAccess()) return;
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
@@ -305,7 +293,6 @@ public final class MainActivity extends ProtectedActivity {
     }
 
     void chooseExport() {
-        if (!hasContentAccess()) return;
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/x-ndjson");
@@ -314,7 +301,6 @@ public final class MainActivity extends ProtectedActivity {
     }
 
     void chooseImport() {
-        if (!hasContentAccess()) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
@@ -324,7 +310,6 @@ public final class MainActivity extends ProtectedActivity {
     }
 
     void chooseBackup(boolean restore) {
-        if (!hasContentAccess()) return;
         Intent picker = new Intent(restore ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType(restore ? "*/*" : "application/octet-stream");
@@ -337,7 +322,6 @@ public final class MainActivity extends ProtectedActivity {
     }
 
     void chooseMediaDestination(MessageStore.Preview preview) {
-        if (!hasContentAccess()) return;
         if (pendingMediaPath != null) return;
         pendingMediaPath = preview.mediaPath;
         try {
@@ -355,8 +339,7 @@ public final class MainActivity extends ProtectedActivity {
         if (request == SAVE_MEDIA) pendingMediaPath = null;
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        boolean exporting = request == EXPORT || request == SAVE_MEDIA || request == BACKUP_CREATE;
-        afterPicker(exporting, () -> handleDocument(request, uri, mediaPath));
+        handleDocument(request, uri, mediaPath);
     }
 
     private void handleDocument(int request, Uri uri, String mediaPath) {
@@ -441,7 +424,7 @@ public final class MainActivity extends ProtectedActivity {
     }
 
     private void toast(String message) {
-        if (hasContentAccess()) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 
 }

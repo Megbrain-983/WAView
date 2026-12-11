@@ -45,7 +45,6 @@ public final class MediaProbe extends Instrumentation {
             }
             if (restart) {
                 PrivacyProbe.verifyRestart(getTargetContext());
-                LockProbe.verifyRestart(getTargetContext());
                 checkRestart();
                 MediaRecoveryProbe.verifyRestart(getTargetContext());
                 DatabaseProbe.run(getTargetContext());
@@ -54,12 +53,9 @@ public final class MediaProbe extends Instrumentation {
                 PrivacyProbe.run(this);
                 GalleryProbe.run(this);
                 PlaybackProbe.run(this);
-                boolean promptVerified = LockProbe.run(this);
                 result.putString("stream", "Media probe restart passed. Recovery preserved referenced files, "
                         + "removed orphans and retried a blocked clear. Database upgrades, paging, "
-                        + "storage retention, encrypted backup, privacy controls, gallery filters, themes, recreation, video playback, and app lock passed. "
-                        + (promptVerified ? "Android authentication sheet opened and canceled."
-                        : "Android authentication unavailable on this device.") + "\n");
+                        + "storage retention, encrypted backup, privacy controls, gallery filters, themes, recreation, and video playback passed.\n");
                 finish(Activity.RESULT_OK, result);
                 return;
             }
@@ -79,7 +75,8 @@ public final class MediaProbe extends Instrumentation {
             MediaRecoveryProbe.prepare(getTargetContext());
             Files.write(new File(stagingDir(), "interrupted.part").toPath(), new byte[]{1});
             PrivacyProbe.setPaused(getTargetContext(), true);
-            LockProbe.writeFixtureSetting(getTargetContext(), true);
+            require(getTargetContext().getSharedPreferences("app_lock", android.content.Context.MODE_PRIVATE).edit()
+                    .putBoolean("enabled", true).commit(), "Could not seed legacy app lock preference");
             result.putString("stream", "Media probe passed: readable bytes, omitted URI, provider denial, "
                     + "missing file, empty stream, bounded burst, replay, cancellation, ZIP rollback and repair, "
                     + "archive row repair, and background-status filtering.\n");

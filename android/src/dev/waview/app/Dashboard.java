@@ -15,6 +15,7 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
@@ -37,6 +38,7 @@ final class Dashboard {
     private final FrameLayout content;
     private final Button[] tabs = new Button[3];
     private final View back, overflow;
+    private final ImageView logo;
     private final TextView title;
     private final int[] positions = new int[4];
     private final int[] offsets = new int[4];
@@ -57,7 +59,7 @@ final class Dashboard {
     private ScrollView settingsScroll;
     private TextView captureTitle, captureDetail, emptyTitle, emptyDetail, storage, archiveState;
     private Button enableAccess, emptyAction, more;
-    private Button retention, pauseAction, revokeAccess, appLock;
+    private Button retention, pauseAction, revokeAccess;
     private View captureDot, captureCard, accessDivider, revokeDivider;
     private TextView homeHeading, searchSummary, homeStats;
     private TextView mediaSummary;
@@ -97,7 +99,11 @@ final class Dashboard {
         back = ui.iconButton("Back to conversations", "Back");
         back.setOnClickListener(view -> goBack());
         bar.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
-        title = ui.heading("WAView", 21);
+        logo = new ImageView(activity);
+        logo.setImageResource(activity.getResources().getIdentifier("ic_waview", "drawable", activity.getPackageName()));
+        logo.setContentDescription("WAView");
+        bar.addView(logo, new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)));
+        title = ui.heading("", 21);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
@@ -263,8 +269,10 @@ final class Dashboard {
         mediaFilters.view.setVisibility(page == MEDIA ? View.VISIBLE : View.GONE);
         back.setVisibility(page == HISTORY || page == SETUP ? View.VISIBLE : View.GONE);
         back.setContentDescription(page == SETUP ? "Back" : "Back to conversations");
+        logo.setVisibility(page == HOME ? View.VISIBLE : View.GONE);
+        title.setVisibility(page == HOME ? View.INVISIBLE : View.VISIBLE);
         title.setText(page == SETUP ? "Check setup" : page == HISTORY ? historyTitle
-                : page == MEDIA ? "Media" : page == SETTINGS ? "Settings" : "WAView");
+                : page == MEDIA ? "Media" : page == SETTINGS ? "Settings" : "");
         overflow.setVisibility(page == HOME ? View.VISIBLE : View.GONE);
         View screen;
         if (page == SETUP) {
@@ -275,13 +283,13 @@ final class Dashboard {
             list = feed();
             screen = list;
         }
-        screen.setAccessibilityPaneTitle(page == HOME ? "Home" : title.getText());
+        screen.setAccessibilityPaneTitle(page == HOME ? "Chats" : title.getText());
         content.addView(screen, new FrameLayout.LayoutParams(-1, -1));
         updateSelectedTab();
     }
 
     private void buildNav() {
-        String[] labels = {"Home", "Media", "Settings"};
+        String[] labels = {"Chats", "Media", "Settings"};
         for (int index = 0; index < labels.length; index++) {
             final int destination = index;
             Button button = ui.button(labels[index], ui.palette.background);
@@ -428,7 +436,7 @@ final class Dashboard {
 
     private LinearLayout searchField() {
         LinearLayout field = ui.row();
-        field.setBackground(ui.shape(ui.palette.surface, 20, true));
+        field.setBackground(ui.shape(ui.palette.tint, 26, false));
         EditText search = new EditText(activity);
         search.setSingleLine(true);
         search.setTextSize(15);
@@ -532,9 +540,6 @@ final class Dashboard {
         privacy.addView(revokeDivider);
         revokeAccess = action(privacy, "Revoke notification access", activity::revokeNotificationAccess);
         privacy.addView(ui.divider());
-        appLock = action(privacy, "", activity::toggleAppLock);
-        updateLockLabel();
-        privacy.addView(ui.divider());
         action(privacy, "Privacy information", activity::showPrivacyInformation);
 
         section(content, "Import and export", null);
@@ -605,13 +610,6 @@ final class Dashboard {
         if (pauseAction != null) pauseAction.setText(paused ? "Resume capture" : "Pause capture");
         if (revokeAccess != null) revokeAccess.setVisibility(granted ? View.VISIBLE : View.GONE);
         if (revokeDivider != null) revokeDivider.setVisibility(granted ? View.VISIBLE : View.GONE);
-    }
-
-    void updateLockLabel() {
-        if (appLock != null) {
-            appLock.setText(ProtectedActivity.lockEnabled(activity)
-                    ? "Turn off app lock" : "Turn on app lock");
-        }
     }
 
     void refresh() {
@@ -835,11 +833,10 @@ final class Dashboard {
             super(activity);
             setOrientation(VERTICAL);
             setScreenReaderFocusable(true);
-            ui.pad(this, 0, 0, 0, 8);
             LinearLayout card = ui.row();
-            ui.pad(card, 12, 13, 12, 13);
-            card.setMinimumHeight(ui.dp(76));
-            card.setBackground(ui.tap(ui.palette.surface, 16, true));
+            ui.pad(card, 4, 10, 4, 10);
+            card.setMinimumHeight(ui.dp(72));
+            card.setBackground(ui.tap(ui.palette.background, 12, false));
             card.setDuplicateParentStateEnabled(true);
             avatar = ui.heading("", 15);
             avatar.setAccessibilityHeading(false);
@@ -852,18 +849,26 @@ final class Dashboard {
             name = ui.heading("", 16);
             name.setMaxLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
-            copy.addView(name);
-            snippet = ui.text("", 14, ui.palette.text);
+            LinearLayout heading = ui.row();
+            heading.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+            meta = ui.text("", 12, ui.palette.muted);
+            meta.setGravity(Gravity.END);
+            meta.setMaxWidth(ui.dp(104));
+            meta.setMaxLines(2);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            ui.pad(meta, 8, 0, 0, 0);
+            heading.addView(meta, new LinearLayout.LayoutParams(-2, -2));
+            copy.addView(heading);
+            snippet = ui.text("", 14, ui.palette.muted);
             snippet.setMaxLines(2);
             snippet.setEllipsize(TextUtils.TruncateAt.END);
             copy.addView(snippet);
-            meta = ui.text("", 12, ui.palette.muted);
-            copy.addView(meta);
             card.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
-            View next = new View(activity);
-            next.setBackground(ui.glyph("Next", ui.palette.muted));
-            card.addView(next, new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19)));
             addView(card, new LinearLayout.LayoutParams(-1, -2));
+            View line = ui.divider();
+            LinearLayout.LayoutParams inset = new LinearLayout.LayoutParams(-1, ui.dp(1));
+            inset.setMarginStart(ui.dp(59));
+            addView(line, inset);
         }
 
         void bind(MessageStore.Conversation item) {
@@ -873,7 +878,10 @@ final class Dashboard {
             snippet.setText((item.sender.isEmpty() || item.sender.equals(item.title) ? "" : item.sender + ": ")
                     + item.snippet);
             String source = sourceLabel(item.app);
-            meta.setText(source.isEmpty() ? date(item.timestamp) : date(item.timestamp) + " · " + source);
+            meta.setText(android.text.format.DateUtils.getRelativeTimeSpanString(item.timestamp,
+                    System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
+                    android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE));
+            if (!source.isEmpty()) snippet.append(" · " + source);
         }
     }
 

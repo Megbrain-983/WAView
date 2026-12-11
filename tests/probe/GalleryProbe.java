@@ -49,6 +49,7 @@ final class GalleryProbe {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
             instrumentation.runOnMainSync(() -> verifyAccessAction((MainActivity) activity));
+            await(() -> find(automation, "WAView") != null, "WAView logo accessibility label");
             await(() -> find(automation, "Notification access required") != null, "Permission state");
             await(() -> findPrefix(automation, "125 saved previews") != null, "Home storage summary");
             instrumentation.runOnMainSync(() -> findView(activity.getWindow().getDecorView(), EditText.class)
@@ -94,7 +95,7 @@ final class GalleryProbe {
                 return feed != null && findNode(feed, "Saved attachments", false) == null
                         && findNode(feed, "Gallery clip", true) != null;
             }, "Restored gallery scroll");
-            press(automation, "Home");
+            press(automation, "Chats");
             await(() -> find(automation, "1 matching conversation") != null, "Restored search query");
             press(automation, "Media");
             await(() -> find(automation, "Videos") != null && find(automation, "Saved files") != null,
@@ -115,7 +116,7 @@ final class GalleryProbe {
             press(automation, "Media");
             await(() -> find(automation, "Videos") != null && find(automation, "Saved files") != null,
                     "Filters after theme changes");
-            press(automation, "Home");
+            press(automation, "Chats");
             await(() -> find(automation, "1 matching conversation") != null, "Search after theme changes");
             press(automation, "Settings");
             Activity settings = monitor.getLastActivity();
@@ -192,7 +193,7 @@ final class GalleryProbe {
             require(AppAppearance.selected(activity) == theme, "Theme preference was not saved");
         });
         int minimum = Math.round(48 * activity.getResources().getDisplayMetrics().density);
-        for (String label : new String[]{"Home", "Media", "Settings", "Theme · " + theme.label}) {
+        for (String label : new String[]{"Chats", "Media", "Settings", "Theme · " + theme.label}) {
             Rect bounds = new Rect();
             AccessibilityNodeInfo node = findNode(automation.getRootInActiveWindow(), label, false, true);
             require(node != null, "Missing control " + label);
@@ -288,6 +289,7 @@ final class GalleryProbe {
                                                    boolean prefix, boolean buttonOnly) {
         if (node == null) return null;
         CharSequence text = node.getText();
+        if (text == null && !buttonOnly) text = node.getContentDescription();
         if ((!buttonOnly || "android.widget.Button".contentEquals(node.getClassName()))
                 && text != null && (prefix ? text.toString().startsWith(label) : label.contentEquals(text))) {
             return node;

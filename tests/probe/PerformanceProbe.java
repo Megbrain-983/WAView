@@ -36,7 +36,6 @@ final class PerformanceProbe {
         require(rows == 10_000 || rows == 100_000, "Unexpected benchmark fixture size");
         Context context = instrumentation.getTargetContext();
         CapturePrivacy.setPaused(context, false);
-        LockProbe.writeFixtureSetting(context, false);
         AppAppearance.LIGHT.save(context);
         MessageStore store = MessageStore.get(context);
         store.clear();

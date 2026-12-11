@@ -25,7 +25,7 @@ final class RetentionSettings {
             labels[i] = StorageRetention.label(choices[i]);
             if (choices[i] == current) selected = i;
         }
-        activity.showPrivateDialog(new AlertDialog.Builder(activity)
+        new AlertDialog.Builder(activity)
                 .setTitle("Storage retention")
                 .setSingleChoiceItems(labels, selected, (dialog, which) -> {
                     dialog.dismiss();
@@ -34,17 +34,17 @@ final class RetentionSettings {
                     else preview(days);
                 })
                 .setNegativeButton("Cancel", null)
-                .create());
+                .show();
     }
 
     private void preview(int days) {
         long cutoff = StorageRetention.cutoff(days, System.currentTimeMillis());
-        AlertDialog dialog = activity.showPrivateDialog(new AlertDialog.Builder(activity)
+        AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle(StorageRetention.label(days))
                 .setMessage("Checking saved data…")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Enable and clean up", (view, which) -> apply(days, cutoff))
-                .create());
+                .show();
         if (!dialog.isShowing()) return;
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setEnabled(false);
         CaptureService.STORAGE.execute(() -> {
@@ -99,7 +99,7 @@ final class RetentionSettings {
     private void finish(String message) {
         activity.runOnUiThread(() -> {
             if (activity.isFinishing() || activity.isDestroyed()) return;
-            if (activity.hasContentAccess()) Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
             activity.refreshSetupStatus();
         });
     }

@@ -27,7 +27,7 @@ P0 is critical, P1 important, P2 enhancement, and P3 optional. Start test infras
 | **3B Retention and storage** | P1, medium | Report database, attachment, and cache usage. Default to keeping history and preview the effect of optional retention. Keep any file still referenced by a retained row. |
 | **3C Encrypted backup** | P2, high | Use a versioned, authenticated, passphrase-protected local format through the document picker. Stream backups and verify staged restores before import. Initial restore targets an empty store. Compare row counts and file hashes, and test wrong passwords, tampering, low space, and interruption. |
 | **4A Privacy controls** | P0, medium | Persist pause, offer explicit revoke controls, restrict internal broadcasts on older Android, and replace raw provider exception text with safe errors. Publish the policy and threat model. Verify no writes while paused and no private fields in diagnostics. |
-| **4B App lock** | P2, medium | Use Android biometrics or device credentials. Verify that locked screens, recents, and export flows protect access. Retain Android app-private storage for background capture. Record the app-managed encryption evaluation in the [threat model](THREAT_MODEL.md#app-lock-and-encryption-at-rest). |
+| **4B App lock** | Removed | The dashboard redesign removes in-app authentication and keeps Android app-private storage and encrypted backups. |
 | **5A Performance baseline** | P1, medium | Use repeatable 10k and 100k datasets for at least 20 startup and query runs each. Record memory, APK size, search UI timing, and two matched idle/burst sessions. Record process CPU and identify the conditions needed for direct battery measurements. See the [device benchmark](BENCHMARKS.md#stage-5a-device-benchmark). |
 | **5B Measured optimization** | P1, medium | Choose changes using Stage 5A results. Repeat the workloads, require measured gains, and investigate regressions above 10%. Verify idle and burst battery drain with an unplugged measurement or an external meter. |
 | **6A Automated verification** | P0, medium | Run the host checks and isolated Android suite for SQLite upgrades, capture interruptions, recovery, permission UI, playback, UI recreation, and a signed in-place fixture update. Verify preserved rows, attachment bytes, and settings. |
@@ -39,6 +39,6 @@ P0 is critical, P1 important, P2 enhancement, and P3 optional. Start test infras
 
 1. **Reliability candidate.** Complete 1A–1C, 4A, and the corresponding verification.
 2. **Public beta APK.** Add CI, privacy documentation, verified signing, and a successful signed upgrade.
-3. **Stable release.** Complete dashboard and storage gates. Release backup and app lock independently after their checks pass. Defer custom PIN, app-wide database encryption, and in-app update checking pending a defined need.
+3. **Stable release.** Complete dashboard and storage gates. Release backup after its checks pass. Defer custom PIN, app-wide database encryption, and in-app update checking pending a defined need.
 
 Run applicable regressions and review each staged diff before committing. Publish verified milestones with ordinary Git pushes. Maintain the README and AGENTS instructions, add architecture, project state, testing, and benchmark notes alongside the relevant work, and prepare the changelog and security policy before beta.

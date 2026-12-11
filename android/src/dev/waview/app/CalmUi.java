@@ -129,7 +129,7 @@ final class CalmUi {
                 paint.setStrokeCap(Paint.Cap.ROUND);
                 paint.setStrokeJoin(Paint.Join.ROUND);
                 switch (name) {
-                    case "Home":
+                    case "Chats":
                         path(canvas, 3, 11, 12, 4, 21, 11, 21, 20, 15, 20, 15, 15,
                                 9, 15, 9, 20, 3, 20, 3, 11);
                         break;

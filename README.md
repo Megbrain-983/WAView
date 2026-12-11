@@ -27,7 +27,7 @@ to WhatsApp and WhatsApp Business package names before extracting anything.
 The APK has no INTERNET permission. Data lives in private app storage.
 The app has explicit Export and Clear buttons.
 Use **Settings → Privacy** to pause capture, open Android's notification
-access controls, or turn on app lock. See the [privacy policy](PRIVACY.md) and
+access controls. See the [privacy policy](PRIVACY.md) and
 [threat model](docs/THREAT_MODEL.md).
 
 ## Behavior and limits
@@ -51,17 +51,11 @@ access controls, or turn on app lock. See the [privacy policy](PRIVACY.md) and
   after a clear. A repeated notification with a different timestamp can create a duplicate.
 - The listener normally reconnects under Android's control after a restart, but device
   power management and permission settings can affect availability.
-- Home shows the number of saved previews, space used by attachment files, and
+- Chats shows the number of saved previews, space used by attachment files, and
   when WAView last saved a WhatsApp preview. Settings also shows archive entries.
 - In **Media**, filter by type and choose **Saved files** or **Unavailable**.
   The filters use the current state of the files, including missing or empty
   copies. Tap **Load more** for older results. Export includes all saved rows.
-- Turn on **Settings → Privacy → Turn on app lock** to protect history and media
-  with your Android PIN, pattern, or password. Use **Use biometrics** on the
-  lock screen when available. WAView
-  locks when it leaves the foreground or the screen turns off. When app lock is
-  on, screenshots and Recents previews are hidden, and saving files outside WAView
-  requires confirmation after the file picker. Capture continues in the background.
 - Choose **Light**, **Dark**, or **AMOLED** under **Settings → Appearance → Theme**.
   WAView remembers your choice. AMOLED uses a black background.
 - **Settings → Storage** shows database, attachment, and cache sizes. Under

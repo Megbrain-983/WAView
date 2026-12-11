@@ -53,7 +53,7 @@ final class BackupSettings {
                 CaptureService.STORAGE.execute(() -> discardDocument(document));
             }
         });
-        activity.showPrivateDialog(dialog);
+        dialog.show();
         if (!dialog.isShowing()) return;
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(button -> {
             if (password.length() < (restore ? 1 : 12)) {
@@ -117,7 +117,7 @@ final class BackupSettings {
         String message = result;
         activity.runOnUiThread(() -> {
             if (activity.isFinishing() || activity.isDestroyed()) return;
-            if (activity.hasContentAccess()) Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
+            Toast.makeText(activity, message, Toast.LENGTH_LONG).show();
             activity.refreshSetupStatus();
         });
     }

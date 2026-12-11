@@ -1,5 +1,6 @@
 package dev.waview.app;
 
+import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
@@ -29,7 +30,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-public final class MediaViewerActivity extends ProtectedActivity {
+public final class MediaViewerActivity extends Activity {
     static final int OTHER = 0, PHOTO = 1, VIDEO = 2;
     private static final int SAVE = 1;
     private static final int IMAGE_LIMIT = 2048;
@@ -51,7 +52,6 @@ public final class MediaViewerActivity extends ProtectedActivity {
     private boolean prepared, dragging, resumed;
 
     static void open(MainActivity activity, MessageStore.Preview preview) {
-        if (!activity.hasContentAccess()) return;
         activity.startActivity(new Intent(activity, MediaViewerActivity.class)
                 .putExtra("attachment_path", preview.mediaPath)
                 .putExtra("attachment_mime", preview.mediaMime)
@@ -73,7 +73,7 @@ public final class MediaViewerActivity extends ProtectedActivity {
         position = state == null ? 0 : state.getInt("position");
         ui = new CalmUi(this);
         buildView();
-
+        load = LOADER.submit(() -> loadMedia(getIntent().getStringExtra("attachment_path")));
     }
 
     private void buildView() {
@@ -121,7 +121,7 @@ public final class MediaViewerActivity extends ProtectedActivity {
         save.setOnClickListener(view -> chooseDestination());
         actions.addView(save, new LinearLayout.LayoutParams(-1, -2));
         root.addView(actions);
-        setProtectedContent(root);
+        setContentView(root);
         root.post(() -> ui.palette.applySystemBars(root));
     }
 
@@ -332,7 +332,7 @@ public final class MediaViewerActivity extends ProtectedActivity {
     }
 
     private void chooseDestination() {
-        if (!hasContentAccess() || path == null) return;
+        if (path == null) return;
         try {
             startActivityForResult(MediaExport.destination(mime, timestamp), SAVE);
         } catch (ActivityNotFoundException failure) {
@@ -348,17 +348,8 @@ public final class MediaViewerActivity extends ProtectedActivity {
             String source = path == null ? getIntent().getStringExtra("attachment_path") : path;
             if (source != null) {
                 Uri destination = data.getData();
-                afterPicker(true, () -> MediaExport.save(this, source, destination));
+                MediaExport.save(this, source, destination);
             }
-        }
-    }
-
-    @Override
-    void onContentAccessChanged(boolean allowed) {
-        if (allowed && load == null) {
-            load = LOADER.submit(() -> loadMedia(getIntent().getStringExtra("attachment_path")));
-        } else if (!allowed) {
-            pauseVideo();
         }
     }
 

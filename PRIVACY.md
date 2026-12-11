@@ -32,10 +32,6 @@ until you explicitly export or save a copy.
   access for WAView there. Archive permission is separate. Use **Settings →
   Media archive → Revoke folder access** to release that folder grant. Both
   actions preserve saved history. [Android notification listener settings](https://developer.android.com/reference/android/provider/Settings#ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-- **Turn on app lock** uses Android's supported biometrics or device screen
-  lock to protect the dashboard, media viewer, and file exports. WAView stores
-  the on/off setting. Android handles biometric and credential input. App lock
-  leaves capture running and uses the same app-private storage as before.
 - **Keep forever** is the default retention policy. You can preview and opt
   into age-based cleanup under **Settings → Storage**, or delete all local
   history and copies with confirmed **Clear data**. Files you exported

@@ -17,7 +17,7 @@ bash tests/check-device-media.sh [serial]
 | Host media and backup | File validation and copy limits, encrypted backup round trip, wrong password, tamper, truncation, and staging failure |
 | Android persistence | Synthetic SQLite versions 1–3 migrate to version 4. Retention preserves shared files. Recovery removes interrupted staging and safely retries a failed clear. |
 | Android capture | Synthetic notifications and provider reads cover denied and expired URIs, burst overflow, duplicate replay, cancellation, pause, and restart. |
-| Android interface | Notification access required state, search, gallery filters, theme recreation, saved video play/pause/resume, and app lock. The Android auth prompt is opened and canceled when available. |
+| Android interface | Notification access required state, search, gallery filters, theme recreation, saved video play/pause/resume, and direct launch after updating an installation with the legacy app-lock setting enabled. |
 | Signed Android update | The runner seeds the isolated package, installs a signed APK with its version code increased by one, and checks that rows, attachment bytes, and privacy settings survive. |
 
 The fixture uses the production Java code, generates synthetic data, and runs
@@ -70,8 +70,7 @@ Use a consenting contact and synthetic test messages and media.
    off, then revoke folder access and confirm existing copies still open.
 3. Reboot the phone and verify the listener reconnects and retains previous
    previews. Check that the next live preview arrives.
-4. Turn on app lock. Complete a fingerprint or PIN unlock and check Recents.
-   Save a synthetic file through the system picker and verify the output.
-5. With TalkBack and enlarged text, navigate Home, Media, Settings, and the
+4. Save a synthetic file through the system picker and verify the output.
+5. With TalkBack and enlarged text, navigate Chats, Media, Settings, and the
    viewer. Check focus order and control labels for search, playback, and
    permission actions.
