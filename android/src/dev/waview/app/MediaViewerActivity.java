@@ -335,7 +335,7 @@ public final class MediaViewerActivity extends Activity {
         if (path == null) return;
         try {
             startActivityForResult(MediaExport.destination(mime, timestamp), SAVE);
-        } catch (ActivityNotFoundException failure) {
+        } catch (ActivityNotFoundException | SecurityException failure) {
             Toast.makeText(this, "No file picker is available", Toast.LENGTH_SHORT).show();
         }
     }

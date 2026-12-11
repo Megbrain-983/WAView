@@ -10,6 +10,20 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public final class MediaChecks {
     public static void main(String[] args) throws Exception {
+        String transcript = "2026-12-10, 09:15 - A: first\n"
+                + "2026-12-9, 09:16 - B: second\ncaption\n"
+                + "[2026/1/3, 12:30 PM] C: third";
+        for (boolean monthFirst : new boolean[]{false, true}) {
+            java.util.List<ChatImport.Parsed> rows = ChatImport.parse(transcript, monthFirst);
+            check(rows.size() == 3, "Single-digit days merged separate messages");
+            check("B".equals(rows.get(1).sender) && "second\ncaption".contentEquals(rows.get(1).body),
+                    "Lost sender or multiline caption");
+            check(rows.get(2).time == java.time.LocalDateTime.of(2026, 1, 3, 12, 30)
+                    .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                    "Year-first date depended on device date order");
+        }
+        check(ChatImport.parse("1/2/26, 10:00 - A: one\n1/2/3, 10:00 - continuation", false)
+                .size() == 1, "One-digit year misread as a new message");
         String providerDetail = "content://fixture/private-name";
         check(!ChatImport.userError(new IOException(providerDetail)).contains(providerDetail),
                 "Provider error leaked its message");

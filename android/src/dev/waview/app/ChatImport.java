@@ -42,7 +42,9 @@ final class ChatImport {
     private static final int MAX_MESSAGES = 50000;
     private static final int MAX_BODY = 256 * 1024;
     private static final String TIME = "(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?:\\s*([AP]M))?";
-    private static final String DATE = "(\\d{1,4})[/.\\-](\\d{1,2})[/.\\-](\\d{2,4}),?\\s+";
+    // Allow a single-digit final day only when the year comes first.
+    private static final String DATE = "(?=\\d{4}[/.\\-]|\\d{1,2}[/.\\-]\\d{1,2}[/.\\-]\\d{2,4})"
+            + "(\\d{1,4})[/.\\-](\\d{1,2})[/.\\-](\\d{1,4}),?\\s+";
     private static final Pattern ANDROID =
             Pattern.compile("^" + DATE + TIME + "\\s+-\\s+(.*)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern BRACKETED =

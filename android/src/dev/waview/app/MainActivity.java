@@ -127,7 +127,11 @@ public final class MainActivity extends Activity {
     }
 
     void notificationAccess() {
-        startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+        try {
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+        } catch (android.content.ActivityNotFoundException | SecurityException failure) {
+            toast("Open notification access manually in Android settings");
+        }
     }
 
     void revokeNotificationAccess() {
@@ -136,7 +140,7 @@ public final class MainActivity extends Activity {
                         new ComponentName(this, CaptureService.class).flattenToString());
         try {
             startActivity(detail);
-        } catch (android.content.ActivityNotFoundException failure) {
+        } catch (android.content.ActivityNotFoundException | SecurityException failure) {
             notificationAccess();
         }
     }
@@ -291,7 +295,7 @@ public final class MainActivity extends Activity {
                 | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
         try {
             startActivityForResult(picker, ARCHIVE_FOLDER);
-        } catch (android.content.ActivityNotFoundException failure) {
+        } catch (android.content.ActivityNotFoundException | SecurityException failure) {
             toast("No folder picker is available");
         }
     }
@@ -319,7 +323,7 @@ public final class MainActivity extends Activity {
         try {
             startActivityForResult(intent, request);
             return true;
-        } catch (android.content.ActivityNotFoundException failure) {
+        } catch (android.content.ActivityNotFoundException | SecurityException failure) {
             toast("No file picker is available");
             return false;
         }
@@ -331,7 +335,11 @@ public final class MainActivity extends Activity {
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_MIME_TYPES,
                 new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
-        startActivityForResult(intent, IMPORT);
+        try {
+            startActivityForResult(intent, IMPORT);
+        } catch (android.content.ActivityNotFoundException | SecurityException failure) {
+            toast("No file picker is available");
+        }
     }
 
     void chooseBackup(boolean restore) {
@@ -341,7 +349,7 @@ public final class MainActivity extends Activity {
         if (!restore) picker.putExtra(Intent.EXTRA_TITLE, "waview-backup.wvb");
         try {
             startActivityForResult(picker, restore ? BACKUP_RESTORE : BACKUP_CREATE);
-        } catch (android.content.ActivityNotFoundException failure) {
+        } catch (android.content.ActivityNotFoundException | SecurityException failure) {
             toast("No file picker is available");
         }
     }
@@ -351,7 +359,7 @@ public final class MainActivity extends Activity {
         pendingMediaPath = preview.mediaPath;
         try {
             startActivityForResult(MediaExport.destination(preview.mediaMime, preview.messageTime), SAVE_MEDIA);
-        } catch (android.content.ActivityNotFoundException failure) {
+        } catch (android.content.ActivityNotFoundException | SecurityException failure) {
             pendingMediaPath = null;
             toast("No file picker is available");
         }
