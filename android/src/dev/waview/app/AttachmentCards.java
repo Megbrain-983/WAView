@@ -311,8 +311,12 @@ final class AttachmentCards {
     }
 
     private static Bitmap videoThumbnail(String path) {
+        return videoThumbnail(path, 320);
+    }
+
+    static Bitmap videoThumbnail(String path, int size) {
         try {
-            return ThumbnailUtils.createVideoThumbnail(new File(path), new Size(320, 320), null);
+            return ThumbnailUtils.createVideoThumbnail(new File(path), new Size(size, size), null);
         } catch (IOException | RuntimeException failure) {
             return null;
         }

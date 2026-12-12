@@ -1,8 +1,10 @@
 package dev.waview.app;
 
 import android.app.Activity;
+import android.animation.ValueAnimator;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.ImageDecoder;
 import android.graphics.Insets;
@@ -17,6 +19,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -38,13 +41,14 @@ public final class MediaViewerActivity extends Activity {
     private final Runnable progress = this::updateProgress;
 
     private CalmUi ui;
-    private FrameLayout stage;
+    private HorizontalSwipeLayout stage;
     private TextView title, message, clock;
     private Button save, play, previousButton, nextButton;
     private SeekBar seek;
     private LinearLayout controls;
     private VideoView video;
     private ZoomableImageView photo;
+    private ImageView videoPoster;
     private Future<?> load;
     private MediaSequence sequence;
     private MessageStore.PageKey currentKey;
@@ -52,7 +56,7 @@ public final class MediaViewerActivity extends Activity {
     private String attachmentPath, path, mime, pendingSave;
     private long timestamp;
     private int position, generation;
-    private boolean prepared, dragging, resumed;
+    private boolean prepared, dragging, resumed, posterFading;
 
     static Intent intent(android.content.Context context, MessageStore.Preview preview, MediaSequence sequence) {
         Intent intent = new Intent(context, MediaViewerActivity.class)
@@ -121,6 +125,7 @@ public final class MediaViewerActivity extends Activity {
         root.addView(ui.divider());
 
         stage = new HorizontalSwipeLayout(this, ui.dp(64), this::canSwipe, this::move);
+        stage.followFinger(view -> view == photo);
         stage.setBackgroundColor(ui.palette.conversation);
         message = ui.text("Opening saved media…", 15, ui.palette.text);
         message.setGravity(Gravity.CENTER);
@@ -160,7 +165,7 @@ public final class MediaViewerActivity extends Activity {
     }
 
     private boolean canSwipe() {
-        return (previous != null || next != null) && (photo == null || photo.isAtFit());
+        return pendingSave == null && (previous != null || next != null) && (photo == null || photo.isAtFit());
     }
 
     private void move(int direction) {
@@ -170,32 +175,29 @@ public final class MediaViewerActivity extends Activity {
         mime = target.mediaMime;
         timestamp = target.messageTime;
         currentKey = target.pageKey;
-        position = 0;
         startItemLoad(direction);
     }
 
     private void startItemLoad(int direction) {
         int token = ++generation;
         if (load != null) load.cancel(true);
-        stopVideo();
-        if (photo != null) {
-            stage.removeView(photo);
-            photo = null;
+        if (direction == 0) {
+            updateTitle();
+        } else {
+            // Keep the current frame visible until the next item is ready to display.
+            pauseVideo();
+            if (play != null) play.setEnabled(false);
+            if (seek != null) seek.setEnabled(false);
+            position = 0;
         }
         path = null;
         save.setEnabled(false);
         updateNeighbors(null, null);
-        title.setText(kind(mime) == VIDEO ? "Saved video" : kind(mime) == PHOTO ? "Saved photo" : "Saved attachment");
-        message.setText("Opening saved media…");
-        message.setVisibility(View.VISIBLE);
-        stage.animate().cancel();
-        stage.setTranslationX(direction * ui.dp(24));
-        if (direction != 0) stage.animate().translationX(0).setDuration(140).start();
 
         String selectedPath = attachmentPath, selectedMime = mime;
         MessageStore.PageKey selectedKey = currentKey;
         load = LOADER.submit(() -> {
-            loadMedia(selectedPath, selectedMime, token);
+            loadMedia(selectedPath, selectedMime, token, direction);
             if (sequence == null || selectedKey == null || Thread.currentThread().isInterrupted()) return;
             try {
                 MessageStore store = MessageStore.get(this);
@@ -206,6 +208,27 @@ public final class MediaViewerActivity extends Activity {
                 deliver(token, () -> Toast.makeText(this, "Unable to browse nearby media", Toast.LENGTH_SHORT).show());
             }
         });
+    }
+
+    private void updateTitle() {
+        title.setText(kind(mime) == VIDEO ? "Saved video" : kind(mime) == PHOTO ? "Saved photo" : "Saved attachment");
+    }
+
+    private void replaceDisplay(String loadedPath) {
+        stopVideo();
+        if (photo != null) {
+            stage.removeView(photo);
+            photo = null;
+        }
+        updateTitle();
+        message.setVisibility(View.GONE);
+        path = loadedPath;
+        save.setEnabled(path != null);
+    }
+
+    private void showMessage(String text) {
+        message.setText(text);
+        message.setVisibility(View.VISIBLE);
     }
 
     private void updateNeighbors(MessageStore.Preview before, MessageStore.Preview after) {
@@ -229,7 +252,7 @@ public final class MediaViewerActivity extends Activity {
                 Math.max(1, Math.round(height * (IMAGE_LIMIT / (float) largest)))};
     }
 
-    private void loadMedia(String attachmentPath, String mime, int token) {
+    private void loadMedia(String attachmentPath, String mime, int token, int direction) {
         File file;
         try {
             file = MediaFiles.ownedAttachment(getFilesDir(), attachmentPath);
@@ -238,18 +261,21 @@ public final class MediaViewerActivity extends Activity {
         }
         MediaFiles.State state = MediaFiles.state(file == null ? null : file.getPath(), mime);
         if (state != MediaFiles.State.SAVED) {
-            deliver(token, () -> message.setText(MediaFiles.unavailableLabel(state)));
+            deliver(token, () -> {
+                replaceDisplay(null);
+                showMessage(MediaFiles.unavailableLabel(state));
+            });
             return;
         }
         String loadedPath = file.getAbsolutePath();
         if (kind(mime) == VIDEO) {
+            Bitmap poster = direction == 0 ? null : AttachmentCards.videoThumbnail(loadedPath, 960);
             deliver(token, () -> {
-                path = loadedPath;
-                save.setEnabled(true);
-                openVideo();
+                replaceDisplay(loadedPath);
+                openVideo(poster, direction);
             });
         } else if (kind(mime) == PHOTO) {
-            android.graphics.Bitmap bitmap = null;
+            Bitmap bitmap = null;
             String problem = photoFailure(0);
             try {
                 bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), (decoder, info, source) -> {
@@ -260,24 +286,22 @@ public final class MediaViewerActivity extends Activity {
             } catch (ImageDecoder.DecodeException failure) {
                 problem = photoFailure(failure.getError());
             } catch (IOException | RuntimeException failure) {}
-            android.graphics.Bitmap result = bitmap;
+            Bitmap result = bitmap;
             String errorText = problem;
             deliver(token, () -> {
-                path = loadedPath;
-                save.setEnabled(true);
+                replaceDisplay(loadedPath);
                 if (result == null) {
-                    message.setText(errorText);
+                    showMessage(errorText);
                     return;
                 }
                 photo = new ZoomableImageView(this, result);
                 stage.addView(photo, 0, new FrameLayout.LayoutParams(-1, -1));
-                message.setVisibility(View.GONE);
+                if (direction != 0) stage.revealPage(photo, direction);
             });
         } else {
             deliver(token, () -> {
-                path = loadedPath;
-                save.setEnabled(true);
-                message.setText("This attachment type has no built-in viewer. You can still save it.");
+                replaceDisplay(loadedPath);
+                showMessage("This attachment type has no built-in viewer. You can still save it.");
             });
         }
     }
@@ -308,10 +332,21 @@ public final class MediaViewerActivity extends Activity {
         });
     }
 
-    private void openVideo() {
+    private void openVideo(Bitmap poster, int direction) {
+        int token = generation;
         video = new VideoView(this);
         video.setContentDescription("Saved video");
         stage.addView(video, 0, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        if (poster == null) {
+            if (direction == 0) showMessage("Opening saved media…");
+        } else {
+            videoPoster = new ImageView(this);
+            videoPoster.setImageBitmap(poster);
+            videoPoster.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            videoPoster.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            stage.addView(videoPoster, 1, new FrameLayout.LayoutParams(-1, -1));
+            stage.revealPage(videoPoster, direction);
+        }
         LinearLayout transport = ui.row();
         play = ui.button("Play", ui.palette.tint);
         play.setEnabled(false);
@@ -339,7 +374,11 @@ public final class MediaViewerActivity extends Activity {
             }
         });
         video.setOnPreparedListener(player -> {
+            if (token != generation) return;
             prepared = true;
+            if (videoPoster != null) player.setOnSeekCompleteListener(ignored -> {
+                if (token == generation) fadeVideoPoster();
+            });
             seek.setMax(Math.max(0, video.getDuration()));
             position = Math.min(position, seek.getMax());
             seek.setProgress(position);
@@ -350,7 +389,12 @@ public final class MediaViewerActivity extends Activity {
             showTime(position);
             message.setVisibility(View.GONE);
         });
+        video.setOnInfoListener((player, what, extra) -> {
+            if (token == generation && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) fadeVideoPoster();
+            return false;
+        });
         video.setOnCompletionListener(player -> {
+            if (token != generation) return;
             position = 0;
             video.seekTo(0);
             seek.setProgress(0);
@@ -359,19 +403,44 @@ public final class MediaViewerActivity extends Activity {
             main.removeCallbacks(progress);
         });
         video.setOnErrorListener((player, what, extra) -> {
+            if (token != generation) return true;
             prepared = false;
             main.removeCallbacks(progress);
+            removeVideoPoster();
             controls.setVisibility(View.GONE);
-            message.setText(videoFailure(extra));
-            message.setVisibility(View.VISIBLE);
+            showMessage(videoFailure(extra));
             return true;
         });
         try {
             video.setVideoPath(path);
         } catch (RuntimeException failure) {
+            removeVideoPoster();
             controls.setVisibility(View.GONE);
-            message.setText(videoFailure(0));
+            showMessage(videoFailure(0));
         }
+    }
+
+    private void fadeVideoPoster() {
+        ImageView poster = videoPoster;
+        if (poster == null || posterFading) return;
+        poster.animate().cancel();
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            posterFading = true;
+            poster.animate().translationX(0).alpha(0f).setDuration(120)
+                    .withEndAction(() -> {
+                        if (videoPoster == poster) removeVideoPoster();
+                    }).start();
+        } else {
+            removeVideoPoster();
+        }
+    }
+
+    private void removeVideoPoster() {
+        if (videoPoster == null) return;
+        videoPoster.animate().cancel();
+        stage.removeView(videoPoster);
+        videoPoster = null;
+        posterFading = false;
     }
 
     private void seekVideo(int time) {
@@ -422,12 +491,14 @@ public final class MediaViewerActivity extends Activity {
 
     private void stopVideo() {
         main.removeCallbacks(progress);
+        removeVideoPoster();
         prepared = false;
         dragging = false;
         if (video != null) {
             video.setOnPreparedListener(null);
             video.setOnCompletionListener(null);
             video.setOnErrorListener(null);
+            video.setOnInfoListener(null);
             video.stopPlayback();
             stage.removeView(video);
             video = null;
@@ -435,6 +506,7 @@ public final class MediaViewerActivity extends Activity {
         controls.removeAllViews();
         controls.setVisibility(View.GONE);
         play = null;
+        seek = null;
     }
 
     private void chooseDestination() {

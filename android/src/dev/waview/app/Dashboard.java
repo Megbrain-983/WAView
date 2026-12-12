@@ -134,7 +134,7 @@ final class Dashboard {
         root.addView(mediaFilters.view);
         content = new HorizontalSwipeLayout(activity, ui.dp(64),
                 () -> page <= SETTINGS && !imeVisible, this::swipeTab);
-        content.followFinger();
+        content.followFinger(page -> true);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(ui.divider());
         nav = ui.row();

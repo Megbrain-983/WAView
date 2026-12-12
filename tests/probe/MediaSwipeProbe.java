@@ -1,5 +1,6 @@
 package dev.waview.app;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
@@ -24,6 +25,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -88,6 +90,7 @@ final class MediaSwipeProbe {
             awaitNavigation(probe, initial, true, true);
             View photo = onMain(probe, () -> view(initial, ZoomableImageView.class));
             require(photo != null, "Initial photo was not displayed");
+            verifyCanceledDrag(probe, initial);
             onMain(probe, () -> photo.performClick());
             swipe(probe, initial, true);
             require(onMain(probe, () -> view(initial, ZoomableImageView.class)) == photo,
@@ -166,6 +169,31 @@ final class MediaSwipeProbe {
             return before != null && after != null && save != null && save.isEnabled()
                     && before.isEnabled() == previous && after.isEnabled() == next;
         }), "Unexpected media navigation state");
+    }
+
+    static void verifyCanceledDrag(Instrumentation probe, Activity activity) {
+        AtomicBoolean moved = new AtomicBoolean();
+        probe.runOnMainSync(() -> {
+            HorizontalSwipeLayout layout = GalleryProbe.findView(activity.getWindow().getDecorView(),
+                    HorizontalSwipeLayout.class);
+            float x = layout.getWidth() / 2f;
+            float distance = 40 * layout.getResources().getDisplayMetrics().density;
+            long start = SystemClock.uptimeMillis();
+            touch(layout, MotionEvent.ACTION_DOWN, start, start, x);
+            touch(layout, MotionEvent.ACTION_MOVE, start, start + 50, x - distance);
+            moved.set(layout.getChildAt(0).getTranslationX() < 0 || !ValueAnimator.areAnimatorsEnabled());
+            touch(layout, MotionEvent.ACTION_CANCEL, start, start + 80, x - distance);
+        });
+        require(moved.get(), "Page content did not follow the drag");
+        GalleryProbe.await(() -> {
+            AtomicBoolean settled = new AtomicBoolean();
+            probe.runOnMainSync(() -> {
+                HorizontalSwipeLayout layout = GalleryProbe.findView(activity.getWindow().getDecorView(),
+                        HorizontalSwipeLayout.class);
+                settled.set(layout.getChildAt(0).getTranslationX() == 0);
+            });
+            return settled.get();
+        }, "Canceled drag did not settle");
     }
 
     static void swipe(Instrumentation probe, Activity activity, boolean left) {

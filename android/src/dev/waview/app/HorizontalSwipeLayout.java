@@ -10,6 +10,7 @@ import android.widget.FrameLayout;
 
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
+import java.util.function.Predicate;
 
 /** Recognizes a horizontal swipe without interfering with vertical or multi-finger gestures. */
 final class HorizontalSwipeLayout extends FrameLayout {
@@ -17,7 +18,8 @@ final class HorizontalSwipeLayout extends FrameLayout {
     private final float touchSlop;
     private final BooleanSupplier canSwipe;
     private final IntConsumer move;
-    private boolean tracking, dragging, followFinger;
+    private boolean tracking, dragging;
+    private Predicate<View> followsFinger = page -> false;
     private float startX, startY;
 
     HorizontalSwipeLayout(Context context, float threshold, BooleanSupplier canSwipe, IntConsumer move) {
@@ -29,12 +31,15 @@ final class HorizontalSwipeLayout extends FrameLayout {
         setClipChildren(true);
     }
 
-    void followFinger() {
-        followFinger = true;
+    void followFinger(Predicate<View> followsFinger) {
+        this.followsFinger = followsFinger;
     }
 
     void revealPage(int direction) {
-        View page = getChildAt(0);
+        revealPage(getChildAt(0), direction);
+    }
+
+    void revealPage(View page, int direction) {
         if (page == null || !ValueAnimator.areAnimatorsEnabled()) return;
         page.setTranslationX(direction * threshold * 0.55f);
         page.setAlpha(0.92f);
@@ -55,10 +60,10 @@ final class HorizontalSwipeLayout extends FrameLayout {
         float dy = Math.abs(event.getY() - startY);
         boolean horizontal = Math.abs(dx) > dy * 1.5f;
         if (!dragging && dy > touchSlop && !horizontal) tracking = false;
-        if (followFinger && action == MotionEvent.ACTION_MOVE && tracking && horizontal
+        if (action == MotionEvent.ACTION_MOVE && tracking && horizontal
                 && Math.abs(dx) > touchSlop && canSwipe.getAsBoolean()) {
             View page = getChildAt(0);
-            if (page != null && ValueAnimator.areAnimatorsEnabled()) {
+            if (page != null && followsFinger.test(page) && ValueAnimator.areAnimatorsEnabled()) {
                 if (!dragging) {
                     cancelChildTouch(event);
                     page.animate().cancel();
