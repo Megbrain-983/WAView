@@ -9,7 +9,8 @@ is switched off. There is no cloud service, polling loop, root access or WhatsAp
 
 ## Install on your phone
 
-Play Protect blocked the GitHub APK on a reported Android 16 device.
+Play Protect blocked the GitHub APK on a Moto G84 running Android 15.
+A separate Android 16 device also had a reported block.
 [Known limitation and appeal status](docs/PLAY_PROTECT.md)
 
 1. Tap **Download APK** above from your Android phone. Open **WAView.apk** in your browser's downloads and tap **Install**. If Android asks for permission to install apps from that source, grant it for this installation and turn it off afterward.

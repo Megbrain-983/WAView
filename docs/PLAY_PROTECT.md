@@ -1,9 +1,10 @@
 # Google Play Protect appeal
 
-A user reported that Play Protect blocked the GitHub download of WAView 0.3.8
-during installation on an Android 16 phone. The full warning, phone model,
-country, and installer app are pending. Those details can identify the
-specific Play Protect classification.
+Play Protect blocked the verified WAView 0.3.8 GitHub APK on a Moto G84 5G
+running Android 15 when it was opened from Chrome Downloads. The dialog
+read **App blocked to protect your device** and cited sensitive-data access.
+This matches Google's enhanced fraud protection warning below. A separate
+Android 16 device also had a reported installation block.
 
 Google lists notification-listener access as a trigger for enhanced fraud
 protection when APKs are installed from online sources in affected markets.
@@ -61,9 +62,12 @@ separately. [Privacy policy](../PRIVACY.md) · [Google's disclosure guidance](ht
 
 ## Appeal text
 
-> Please review the Play Protect block reported during installation of
-> WAView (`dev.waview.app`, 0.3.8, version code 13) from GitHub Releases on
-> an Android 16 phone. WAView is an offline, user-controlled
+> Please review the Play Protect block during installation of WAView
+> (`dev.waview.app`, 0.3.8, version code 13) from Chrome Downloads on a
+> Moto G84 5G running Android 15. Play Protect showed “App blocked to
+> protect your device” and cited access to sensitive data. The file was
+> downloaded from GitHub Releases. There is also a report on Android 16.
+> WAView is an offline, user-controlled
 > archive for WhatsApp and WhatsApp Business notification previews on the
 > owner's device. Android notification access is essential to this feature.
 > The app discloses the data and purpose before opening Android settings

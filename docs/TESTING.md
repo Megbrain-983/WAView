@@ -98,4 +98,6 @@ Moto G84 using the production-signed candidate. Real notification and media
 folder revocation still need the manual checks above. On a separate Android
 16 phone, a user reported that Play Protect blocked installation of the
 published 0.3.8 APK downloaded from GitHub. The exact warning and installer
-app are pending. [Play Protect appeal](PLAY_PROTECT.md)
+app are pending for that device. A separate reinstall of the verified APK
+from Chrome Downloads on the Android 15 Moto G84 reproduced the Play Protect
+sensitive-data block before installation completed. [Play Protect appeal](PLAY_PROTECT.md)

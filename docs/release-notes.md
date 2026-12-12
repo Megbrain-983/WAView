@@ -20,7 +20,8 @@ warning with your phone model and Android version. [Install guide](https://githu
 
 ### Known installation issue
 
-Play Protect blocked the GitHub APK on a reported Android 16 device. Keep
+Play Protect blocked the GitHub APK on a Moto G84 running Android 15.
+A separate Android 16 device also had a reported block. Keep
 Play Protect enabled and send the exact warning, phone model, and installer
 app when reporting this issue.
 [Play Protect appeal and status](https://github.com/Megbrain-983/WAView/blob/main/docs/PLAY_PROTECT.md)
