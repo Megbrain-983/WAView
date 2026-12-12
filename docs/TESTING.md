@@ -89,8 +89,9 @@ Use a consenting contact and synthetic test messages and media.
 - The production APK passed alignment, APK Signature Scheme v3, certificate
   fingerprint, signing lineage, package, permission and version checks.
   The verification script rejected a development signer and a mismatched tag.
-- The release workflow installs and launches the signed APK on fresh
-  Android 13 and Android 15 emulators before publication.
+- Install and launch passed on fresh Android 13 (API 33) and Android 15 (API 35)
+  emulators using the exact signed draft APK. The draft checksums matched for
+  both filenames. [GitHub Actions run](https://github.com/Megbrain-983/WAView/actions/runs/48996985771)
 
 A live WhatsApp test message and photo were captured and archived on the
 Moto G84 using the production-signed candidate. Real notification and media
