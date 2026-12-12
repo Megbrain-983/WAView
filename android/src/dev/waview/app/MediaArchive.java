@@ -11,6 +11,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
+import android.webkit.MimeTypeMap;
 
 import java.io.File;
 import java.io.IOException;
@@ -76,7 +77,11 @@ final class MediaArchive {
         boolean sameFolder = tree.toString().equals(old);
         SharedPreferences.Editor change = preferences.edit();
         if (!sameFolder) change.clear();
-        change.putString("tree", tree.toString()).remove("issue").remove("access_lost")
+        if (sameFolder && !preferences.getBoolean("all_attachment_types", false)) {
+            change.putBoolean("ready", false).putBoolean("keep_baseline", true);
+        }
+        change.putBoolean("all_attachment_types", true)
+                .putString("tree", tree.toString()).remove("issue").remove("access_lost")
                 .putString("session", UUID.randomUUID().toString()).commit();
         if (old != null && !old.equals(tree.toString())) release(context, Uri.parse(old));
         ensureJob(context);
@@ -177,15 +182,21 @@ final class MediaArchive {
             if (!hasReadGrant(resolver, tree)) throw new SecurityException();
             CaptureService.STORAGE.submit(() -> MessageStore.get(context).recoverMedia(false)).get();
             if (!current.getAsBoolean()) return;
-            List<Entry> entries = listMedia(resolver, tree, current);
+            boolean allTypes = preferences.getBoolean("all_attachment_types", false);
+            List<Entry> entries = listMedia(resolver, tree, allTypes, current);
             if (!current.getAsBoolean()) return;
             if (baseline) {
                 Set<String> keys = new HashSet<>();
                 for (Entry entry : entries) keys.add(key(treeString, entry.id));
                 boolean saved = CaptureService.STORAGE.submit(() -> {
                     if (!current.getAsBoolean() || !hasReadGrant(resolver, tree)) return false;
-                    MessageStore.get(context).replaceArchiveBaseline(keys);
-                    preferences.edit().putBoolean("ready", true).remove("issue").remove("access_lost")
+                    MessageStore store = MessageStore.get(context);
+                    if (preferences.getBoolean("keep_baseline", false)) {
+                        keys.addAll(store.archiveBaselineKeys());
+                    }
+                    store.replaceArchiveBaseline(keys);
+                    preferences.edit().putBoolean("ready", true).remove("keep_baseline")
+                            .remove("issue").remove("access_lost")
                             .putLong("last_check", System.currentTimeMillis()).commit();
                     UiUpdates.changed();
                     return true;
@@ -202,7 +213,7 @@ final class MediaArchive {
             CaptureService.STORAGE.execute(() -> {
                 if (!current.getAsBoolean()) return;
                 disable(context);
-                preferences.edit().putString("issue", "Choose WhatsApp’s Media folder containing its Images or Video folder.").apply();
+                preferences.edit().putString("issue", "Choose the Media folder containing WhatsApp’s attachment folders.").apply();
                 UiUpdates.changed();
             });
         } catch (SecurityException failure) {
@@ -222,7 +233,8 @@ final class MediaArchive {
                 .anyMatch(permission -> permission.isReadPermission() && tree.equals(permission.getUri()));
     }
 
-    private static List<Entry> listMedia(ContentResolver resolver, Uri tree, BooleanSupplier current)
+    private static List<Entry> listMedia(ContentResolver resolver, Uri tree, boolean allTypes,
+                                         BooleanSupplier current)
             throws IOException {
         String root = DocumentsContract.getTreeDocumentId(tree);
         Uri rootUri = DocumentsContract.buildDocumentUriUsingTree(tree, root);
@@ -233,9 +245,10 @@ final class MediaArchive {
         boolean found = false;
         for (Entry entry : children(resolver, tree, root)) {
             if (!current.getAsBoolean()) return files;
-            if (entry.directory() && mediaFolder(entry.name)) {
+            if (entry.directory() && mediaFolder(entry.name, allTypes)) {
                 found = true;
-                listMedia(resolver, tree, entry.id, visited, files, 0, current);
+                boolean newFolder = !mediaFolder(entry.name, false);
+                listMedia(resolver, tree, entry.id, visited, files, 0, newFolder, current);
             }
         }
         if (!found) throw new WrongFolder();
@@ -243,30 +256,55 @@ final class MediaArchive {
         return files;
     }
 
-    static boolean mediaFolder(String name) {
+    static boolean mediaFolder(String name, boolean allTypes) {
         String folder = name.toLowerCase(Locale.ROOT);
-        return folder.equals("whatsapp images") || folder.equals("whatsapp video")
-                || folder.equals("whatsapp business images") || folder.equals("whatsapp business video");
+        if (!folder.startsWith("whatsapp ")) return false;
+        String category = folder.substring("whatsapp ".length());
+        if (category.startsWith("business ")) category = category.substring("business ".length());
+        switch (category) {
+            case "images":
+            case "video":
+                return true;
+            case "documents":
+            case "voice notes":
+            case "audio":
+            case "animated gifs":
+            case "stickers":
+                return allTypes;
+            default:
+                return false;
+        }
     }
 
     private static void listMedia(ContentResolver resolver, Uri tree, String folder, Set<String> visited,
-                                  List<Entry> files, int depth, BooleanSupplier current) throws IOException {
+                                  List<Entry> files, int depth, boolean newFolder, BooleanSupplier current)
+            throws IOException {
         if (!current.getAsBoolean() || depth > 12 || !visited.add(folder)) return;
         for (Entry entry : children(resolver, tree, folder)) {
             if (!current.getAsBoolean()) return;
             if (entry.name.startsWith(".") || (entry.flags & Document.FLAG_VIRTUAL_DOCUMENT) != 0) continue;
             if (entry.directory()) {
                 if (!"sent".equalsIgnoreCase(entry.name)) {
-                    listMedia(resolver, tree, entry.id, visited, files, depth + 1, current);
+                    listMedia(resolver, tree, entry.id, visited, files, depth + 1, newFolder, current);
                 }
-            } else if (isSupportedMedia(entry.mime)) {
+            } else if (isSupportedMedia(entry.mime, newFolder)) {
                 files.add(entry);
             }
         }
     }
 
-    static boolean isSupportedMedia(String mime) {
-        return mime != null && (mime.startsWith("image/") || mime.startsWith("video/"));
+    static boolean isSupportedMedia(String mime, boolean newFolder) {
+        return newFolder || (mime != null && (mime.startsWith("image/") || mime.startsWith("video/")));
+    }
+
+    private static String archiveMime(Entry entry) {
+        if (entry.mime != null && !"application/octet-stream".equals(entry.mime)) return entry.mime;
+        int dot = entry.name.lastIndexOf('.');
+        if (dot < 0) return "application/octet-stream";
+        String extension = entry.name.substring(dot + 1).toLowerCase(Locale.ROOT);
+        if ("opus".equals(extension)) return "audio/ogg";
+        String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+        return mime == null ? "application/octet-stream" : mime;
     }
 
     private static List<Entry> children(ContentResolver resolver, Uri tree, String folder) throws IOException {
@@ -424,7 +462,7 @@ final class MediaArchive {
         try {
             store.saveArchive(new MessageStore.Preview(key, SOURCE, "WhatsApp media archive",
                     "", entry.name, entry.modified > 0 ? entry.modified : now, now,
-                    target.getAbsolutePath(), entry.mime, SOURCE));
+                    target.getAbsolutePath(), archiveMime(entry), SOURCE));
         } catch (RuntimeException failure) {
             target.delete();
             throw failure;

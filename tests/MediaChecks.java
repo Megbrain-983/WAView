@@ -99,12 +99,23 @@ public final class MediaChecks {
         check(key.equals(MediaArchive.key("folder", "photo")), "Repeat scans need stable keys");
         check(!key.equals(MediaArchive.key("other folder", "photo")), "Keys need to distinguish folders");
         check(!key.equals(MediaArchive.key("folder", "other photo")), "Keys need to distinguish documents");
-        check(MediaArchive.mediaFolder("WhatsApp Business Images"), "Business photo folder excluded");
-        check(!MediaArchive.mediaFolder("WhatsApp Documents"), "Document folder included");
-        check(MediaArchive.isSupportedMedia("image/jpeg") && MediaArchive.isSupportedMedia("video/mp4"),
-                "Photos or videos excluded");
-        check(!MediaArchive.isSupportedMedia("audio/ogg") && !MediaArchive.isSupportedMedia(null),
-                "Unsupported file types included");
+        check(MediaArchive.mediaFolder("WhatsApp Business Images", false), "Business photo folder excluded");
+        for (String category : new String[]{"Documents", "Voice Notes", "Audio", "Animated Gifs", "Stickers"}) {
+            check(!MediaArchive.mediaFolder("WhatsApp " + category, false), "Expanded folder included before consent");
+            check(MediaArchive.mediaFolder("WhatsApp " + category, true), "Folder excluded: " + category);
+            check(MediaArchive.mediaFolder("WhatsApp Business " + category, true),
+                    "Business folder excluded: " + category);
+        }
+        check(!MediaArchive.mediaFolder("WhatsApp Profile Photos", true), "Unrelated folder included");
+        check(MediaArchive.isSupportedMedia("image/jpeg", false)
+                && MediaArchive.isSupportedMedia("video/mp4", false), "Photos or videos excluded");
+        check(!MediaArchive.isSupportedMedia("audio/ogg", false) && !MediaArchive.isSupportedMedia(null, false),
+                "Unsupported legacy file types included");
+        check(MediaArchive.isSupportedMedia("application/pdf", true)
+                && MediaArchive.isSupportedMedia("audio/ogg", true)
+                && MediaArchive.isSupportedMedia("video/mp4", true)
+                && MediaArchive.isSupportedMedia("image/webp", true)
+                && MediaArchive.isSupportedMedia(null, true), "Expanded attachment types excluded");
         check(MediaViewerActivity.kind("image/jpeg") == MediaViewerActivity.PHOTO, "Photo routing");
         check(MediaViewerActivity.kind("video/mp4") == MediaViewerActivity.VIDEO, "Video routing");
         check(MediaViewerActivity.kind("application/pdf") == MediaViewerActivity.OTHER, "Unsupported routing");

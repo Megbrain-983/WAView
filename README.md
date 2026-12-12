@@ -78,14 +78,20 @@ Tap **Settings → Media archive → Choose folder**, then select the WhatsApp *
 that contains **WhatsApp Images** and **WhatsApp Video**. On many Android phones
 this is under **Internal storage → Android → media → com.whatsapp → WhatsApp**.
 The system folder picker must allow that folder. Wait for **Archive active**
-before testing. WAView skips existing files and archives new downloaded photos
-and videos, excluding hidden folders and **Sent**. Incoming WhatsApp
+before testing. WAView skips files already in the folder when you enable the
+archive. It copies newly downloaded photos, videos, documents, audio and
+voice notes, GIFs, and stickers from supported folders, skipping hidden
+entries and **Sent** folders. If your archive was already enabled, choose
+the same **Media** folder again to include the additional attachments.
+Incoming WhatsApp
 notifications prompt a check when notification access is enabled. Android also
 schedules background checks, which can be delayed. You can check immediately
 from **Media archive → Check now**.
 
 Archived files appear under **WhatsApp media archive** and can be copied out
-with **Save media**. The archive accepts up to 100 MiB per file and 1 GiB total.
+with **Save media**. Archived attachments keep their original file bytes.
+GIFs may be stored by WhatsApp as MP4 clips. Saved documents and voice notes
+can be opened in another app after export. The archive accepts up to 100 MiB per file and 1 GiB total.
 The settings dialog shows the last check and any problem. Turning archiving off
 retains copies already saved. **Clear** removes WAView history and copies and
 turns archiving off. WAView must finish a copy before WhatsApp removes the file.

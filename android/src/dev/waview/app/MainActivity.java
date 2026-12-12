@@ -300,12 +300,14 @@ public final class MainActivity extends Activity {
         SharedPreferences settings = MediaArchive.settings(this);
         boolean configured = MediaArchive.configured(this);
         boolean paused = CapturePrivacy.paused(this);
-        String message = "Choose the WhatsApp Media folder. WAView copies new photos and videos "
-                + "downloaded there. Older files are skipped.";
+        String message = "Choose the WhatsApp Media folder to start the archive.";
         if (configured) {
             message = paused ? "Capture is paused. Resume capture in Settings to check the folder."
                     : settings.getBoolean("access_lost", false) ? "Archive paused · folder access lost"
                     : settings.getBoolean("ready", false) ? "Archive active" : "Preparing media archive";
+            if (!settings.getBoolean("all_attachment_types", false)) {
+                message += "\nChoose the folder again to include documents, voice notes, GIFs, and stickers.";
+            }
             long lastCheck = settings.getLong("last_check", 0);
             if (lastCheck > 0) {
                 message += "\nLast successful check: " + DateFormat.getDateTimeInstance().format(new Date(lastCheck));
@@ -343,6 +345,16 @@ public final class MainActivity extends Activity {
     }
 
     void chooseArchiveFolder() {
+        new AlertDialog.Builder(this)
+                .setTitle("Choose a WhatsApp Media folder")
+                .setMessage("WAView saves new photos, videos, documents, audio, voice notes, GIFs, "
+                        + "and stickers from the folder you choose. Files already there are skipped.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Choose folder", (dialog, which) -> openArchiveFolderPicker())
+                .show();
+    }
+
+    private void openArchiveFolderPicker() {
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
@@ -412,7 +424,8 @@ public final class MainActivity extends Activity {
         if (pendingMediaPath != null) return;
         pendingMediaPath = preview.mediaPath;
         try {
-            startActivityForResult(MediaExport.destination(preview.mediaMime, preview.messageTime), SAVE_MEDIA);
+            String filename = MediaArchive.SOURCE.equals(preview.source) ? preview.body : null;
+            startActivityForResult(MediaExport.destination(preview.mediaMime, preview.messageTime, filename), SAVE_MEDIA);
         } catch (android.content.ActivityNotFoundException | SecurityException failure) {
             pendingMediaPath = null;
             toast("No file picker is available");

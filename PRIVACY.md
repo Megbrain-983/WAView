@@ -15,8 +15,9 @@ until you explicitly export or save a copy.
   before opening Android's notification settings. Capture starts after you
   grant access in Android. You can cancel and still import files manually.
 - The media archive is opt-in. It uses Android's read grant for the folder
-  you choose. WAView scans supported photo and video directories inside it and
-  saves its own copies. [Android document and folder access](https://developer.android.com/training/data-storage/shared/documents-files)
+  you choose. WAView scans supported photo, video, document, voice note,
+  audio, GIF, and sticker directories and saves its own copies of newly
+  downloaded files. [Android document and folder access](https://developer.android.com/training/data-storage/shared/documents-files)
 - Imports read the chat ZIP or encrypted backup you select. Exports and
   **Save media** write to the destination you choose with Android's picker.
   A selected provider may sync that destination. JSONL exports and individually

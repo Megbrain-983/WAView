@@ -16,13 +16,19 @@ final class MediaExport {
     private MediaExport() {}
 
     static Intent destination(String mime, long timestamp) {
+        return destination(mime, timestamp, null);
+    }
+
+    static Intent destination(String mime, long timestamp, String filename) {
         String type = mime == null ? "application/octet-stream" : mime;
         String extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(type);
+        String title = filename == null || filename.isEmpty()
+                ? "waview-media-" + timestamp + "." + (extension == null ? "bin" : extension)
+                : filename.replace('/', '_').replace('\\', '_');
         return new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType(type)
-                .putExtra(Intent.EXTRA_TITLE, "waview-media-" + timestamp
-                        + "." + (extension == null ? "bin" : extension));
+                .putExtra(Intent.EXTRA_TITLE, title);
     }
 
     static void save(Activity activity, String path, Uri destination) {
