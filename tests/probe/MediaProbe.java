@@ -53,9 +53,11 @@ public final class MediaProbe extends Instrumentation {
                 PrivacyProbe.run(this);
                 GalleryProbe.run(this);
                 PlaybackProbe.run(this);
+                PhotoZoomProbe.run(this);
                 result.putString("stream", "Media probe restart passed. Recovery preserved referenced files, "
                         + "removed orphans and retried a blocked clear. Database upgrades, paging, "
-                        + "storage retention, encrypted backup, privacy controls, gallery filters, themes, recreation, and video playback passed.\n");
+                        + "storage retention, encrypted backup, privacy controls, gallery filters, themes, recreation, "
+                        + "video playback, and photo zoom gestures passed.\n");
                 finish(Activity.RESULT_OK, result);
                 return;
             }

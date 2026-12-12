@@ -17,7 +17,6 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -177,10 +176,7 @@ public final class MediaViewerActivity extends Activity {
                     message.setText(errorText);
                     return;
                 }
-                ImageView photo = new ImageView(this);
-                photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                photo.setContentDescription("Saved photo");
-                photo.setImageBitmap(result);
+                ZoomableImageView photo = new ZoomableImageView(this, result);
                 stage.addView(photo, 0, new FrameLayout.LayoutParams(-1, -1));
                 message.setVisibility(View.GONE);
             });
