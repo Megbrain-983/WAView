@@ -29,13 +29,15 @@ restore to migrate existing history. [Android apksigner](https://developer.andro
 
 ## GitHub Actions
 
-1. Restrict the `production` GitHub environment to version tags and limit
-   who can create those tags. Set `WAVIEW_RELEASE_KEYSTORE_BASE64` and
+1. Restrict the `production` GitHub environment to version tags and the
+   `main` branch for manual dispatch. Limit who can push to those refs. Set `WAVIEW_RELEASE_KEYSTORE_BASE64` and
    `WAVIEW_RELEASE_STORE_PASSWORD` as environment secrets. Set
    `WAVIEW_RELEASE_KEY_PASSWORD` if the key uses a separate password.
 2. Update the manifest version name and increment its version code. Update
    [release notes](release-notes.md). Run the [regression suite](TESTING.md)
-   and push the reviewed commit and matching `vMAJOR.MINOR.PATCH` tag.
+   and push the reviewed commit to `main` before pushing the matching
+   `vMAJOR.MINOR.PATCH` tag. If GitHub misses a tag push, dispatch the workflow
+   on `main` with the existing tag.
 3. The workflow tests the source, signs and verifies the APK, and checks
    clean installation on Android 11 and 17 before creating a draft release with both a versioned APK and a stable `WAView.apk`
    download name. Download those assets into an empty directory and run
