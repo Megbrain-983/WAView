@@ -168,9 +168,9 @@ final class MediaSwipeProbe {
         }), "Unexpected media navigation state");
     }
 
-    private static void swipe(Instrumentation probe, Activity activity, boolean left) {
+    static void swipe(Instrumentation probe, Activity activity, boolean left) {
         onMain(probe, () -> {
-            View stage = view(activity, MediaSwipeStage.class);
+            View stage = view(activity, HorizontalSwipeLayout.class);
             float start = stage.getWidth() * (left ? 0.8f : 0.2f);
             float end = stage.getWidth() - start;
             long time = SystemClock.uptimeMillis();

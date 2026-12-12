@@ -131,7 +131,8 @@ final class Dashboard {
         searchArea.addView(searchField(), new LinearLayout.LayoutParams(-1, -2));
         root.addView(searchArea);
         root.addView(mediaFilters.view);
-        content = new FrameLayout(activity);
+        content = new HorizontalSwipeLayout(activity, ui.dp(64),
+                () -> page <= SETTINGS && !imeVisible, this::swipeTab);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(ui.divider());
         nav = ui.row();
@@ -199,6 +200,10 @@ final class Dashboard {
         refresh();
     }
 
+    void dropThumbnailCache() {
+        attachmentCards.clearCache();
+    }
+
     private void openSetup() {
         setupOrigin = page == SETTINGS ? SETTINGS : HOME;
         navigate(SETUP);
@@ -233,6 +238,11 @@ final class Dashboard {
         refresh();
     }
 
+    private void swipeTab(int direction) {
+        int destination = page + direction;
+        if (destination >= HOME && destination <= SETTINGS) navigate(destination);
+    }
+
     private void open(MessageStore.Conversation item) {
         historySource = item.source;
         historyApp = item.app;
@@ -262,6 +272,12 @@ final class Dashboard {
             activity.refreshDashboard();
             return true;
         });
+        if (conversation) {
+            popup.getMenu().add("Delete saved conversation").setOnMenuItemClickListener(item -> {
+                activity.confirmDeleteConversation(historySource, historyApp, historyKey, historyFallback);
+                return true;
+            });
+        }
         popup.show();
     }
 
@@ -849,6 +865,7 @@ final class Dashboard {
 
     private final class ChatRow extends LinearLayout {
         final TextView avatar, name, snippet, meta;
+        final View actions;
 
         ChatRow() {
             super(activity);
@@ -885,6 +902,9 @@ final class Dashboard {
             snippet.setEllipsize(TextUtils.TruncateAt.END);
             copy.addView(snippet);
             card.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+            actions = ui.iconButton("Conversation actions", "More");
+            actions.setFocusable(false);
+            card.addView(actions, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
             addView(card, new LinearLayout.LayoutParams(-1, -2));
             View line = ui.divider();
             LinearLayout.LayoutParams inset = new LinearLayout.LayoutParams(-1, ui.dp(1));
@@ -896,6 +916,15 @@ final class Dashboard {
             String chat = item.title.isEmpty() ? "Conversation" : item.title;
             avatar.setText(initials(chat));
             name.setText(chat);
+            actions.setContentDescription("Actions for " + chat);
+            actions.setOnClickListener(anchor -> {
+                PopupMenu popup = new PopupMenu(activity, anchor);
+                popup.getMenu().add("Delete saved conversation").setOnMenuItemClickListener(entry -> {
+                    activity.confirmDeleteConversation(item.source, item.app, item.key, item.fallbackChat);
+                    return true;
+                });
+                popup.show();
+            });
             snippet.setText((item.sender.isEmpty() || item.sender.equals(item.title) ? "" : item.sender + ": ")
                     + item.snippet);
             String source = sourceLabel(item.app);

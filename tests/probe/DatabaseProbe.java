@@ -21,7 +21,7 @@ final class DatabaseProbe {
             Files.createDirectories(media.getParentFile().toPath());
             Files.write(media.toPath(), ProbeProvider.SAMPLE);
             try {
-                for (int version = 1; version <= 3; version++) checkUpgrade(context, media, version);
+                for (int version = 1; version <= 4; version++) checkUpgrade(context, media, version);
             } finally {
                 Files.deleteIfExists(media.toPath());
             }
@@ -52,11 +52,15 @@ final class DatabaseProbe {
                     old.execSQL("CREATE TABLE archive_baseline (media_key TEXT PRIMARY KEY NOT NULL)");
                     old.execSQL("INSERT INTO archive_baseline VALUES ('archive:fixture')");
                 }
+                if (version >= 4) {
+                    old.execSQL(MessageStore.CHAT_INDEX);
+                    old.execSQL(MessageStore.MEDIA_INDEX);
+                }
                 old.setVersion(version);
             }
             try (MessageStore upgraded = new MessageStore(context, name)) {
                 SQLiteDatabase db = upgraded.getWritableDatabase();
-                require(db.getVersion() == 4, "Upgrade version");
+                require(db.getVersion() == 5, "Upgrade version");
                 List<MessageStore.Preview> rows = upgraded.find("", 0);
                 require(rows.size() == 1, "Upgrade changed the row count");
                 MessageStore.Preview row = rows.get(0);
@@ -64,7 +68,7 @@ final class DatabaseProbe {
                         && row.body.equals("Preserve me"), "Upgrade changed original preview fields");
                 require(version >= 2 ? media.getAbsolutePath().equals(row.mediaPath) : row.mediaPath == null,
                         "Upgrade changed the attachment reference");
-                require(upgraded.archiveBaselineKeys().contains("archive:fixture") == (version == 3),
+                require(upgraded.archiveBaselineKeys().contains("archive:fixture") == (version >= 3),
                         "Upgrade changed the archive baseline");
                 try (Cursor indexes = db.rawQuery("SELECT count(*) FROM sqlite_master WHERE type='index'"
                         + " AND name IN ('previews_conversation','previews_media')", null)) {

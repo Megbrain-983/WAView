@@ -120,7 +120,7 @@ public final class MediaViewerActivity extends Activity {
         root.addView(bar);
         root.addView(ui.divider());
 
-        stage = new MediaSwipeStage(this, ui.dp(64), this::canSwipe, this::move);
+        stage = new HorizontalSwipeLayout(this, ui.dp(64), this::canSwipe, this::move);
         stage.setBackgroundColor(ui.palette.conversation);
         message = ui.text("Opening saved media…", 15, ui.palette.text);
         message.setGravity(Gravity.CENTER);

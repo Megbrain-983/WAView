@@ -8,8 +8,12 @@ import android.database.sqlite.SQLiteOpenHelper;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -20,7 +24,7 @@ import java.util.function.Consumer;
 
 final class MessageStore extends SQLiteOpenHelper {
     static final String NAME = "previews.db";
-    private static final int VERSION = 4;
+    private static final int VERSION = 5;
     private static final String MESSAGE = "notification_key=? AND sender=? AND message_time=? AND body=?";
     private static final String FIELDS = "notification_key,package_name,chat,sender,body,message_time,"
             + "captured_at,media_path,media_mime,source,id";
@@ -87,6 +91,7 @@ final class MessageStore extends SQLiteOpenHelper {
         db.execSQL("CREATE INDEX previews_time ON previews(message_time DESC, id DESC)");
         createArchiveBaseline(db);
         createPageIndexes(db);
+        createDeletionMarkers(db);
     }
 
     @Override
@@ -98,10 +103,15 @@ final class MessageStore extends SQLiteOpenHelper {
         }
         if (oldVersion < 3) createArchiveBaseline(db);
         if (oldVersion < 4) createPageIndexes(db);
+        if (oldVersion < 5) createDeletionMarkers(db);
     }
 
     private static void createArchiveBaseline(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE archive_baseline (media_key TEXT PRIMARY KEY NOT NULL)");
+    }
+
+    private static void createDeletionMarkers(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE deleted_notifications (fingerprint TEXT PRIMARY KEY NOT NULL)");
     }
 
     private static void createPageIndexes(SQLiteDatabase db) {
@@ -499,6 +509,31 @@ final class MessageStore extends SQLiteOpenHelper {
                 Long.toString(message.messageTime), message.body};
     }
 
+    // Store a replay marker without retaining the deleted message text.
+    private static String fingerprint(String app, String key, String sender, long time, String body) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (String part : new String[]{app, key, sender, Long.toString(time), body}) {
+                byte[] bytes = part.getBytes(StandardCharsets.UTF_8);
+                digest.update(Integer.toString(bytes.length).getBytes(StandardCharsets.US_ASCII));
+                digest.update((byte) ':');
+                digest.update(bytes);
+            }
+            return Base64.getEncoder().encodeToString(digest.digest());
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    private static boolean wasDeleted(SQLiteDatabase db, Preview preview) {
+        if (!"notification".equals(preview.source)) return false;
+        try (Cursor match = db.rawQuery("SELECT 1 FROM deleted_notifications WHERE fingerprint=?",
+                new String[]{fingerprint(preview.packageName, preview.notificationKey,
+                        preview.sender, preview.messageTime, preview.body)})) {
+            return match.moveToFirst();
+        }
+    }
+
     boolean hasSavedMedia(Preview message) {
         return hasSavedMedia(getReadableDatabase(), message);
     }
@@ -551,6 +586,12 @@ final class MessageStore extends SQLiteOpenHelper {
         db.beginTransaction();
         try {
             for (Preview message : messages) {
+                if (wasDeleted(db, message)) {
+                    if (message.mediaPath != null && !exists("media_path=?", new String[]{message.mediaPath})) {
+                        new File(message.mediaPath).delete();
+                    }
+                    continue;
+                }
                 boolean inserted = db.insertWithOnConflict("previews", null, values(message),
                         SQLiteDatabase.CONFLICT_IGNORE) != -1;
                 changed |= inserted;
@@ -654,6 +695,7 @@ final class MessageStore extends SQLiteOpenHelper {
         try {
             db.delete("previews", null, null);
             db.delete("archive_baseline", null, null);
+            db.delete("deleted_notifications", null, null);
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
@@ -667,6 +709,78 @@ final class MessageStore extends SQLiteOpenHelper {
         if (!(clearFiles(mediaDir) & clearFiles(archiveDir) & stagingCleared)) {
             throw new IllegalStateException("Some saved media could not be removed");
         }
+    }
+
+    boolean deleteConversation(String source, String app, String key, String fallback) throws IOException {
+        return deleteSaved(CHAT_ROWS + " AND source=? AND package_name=? AND " + CONVERSATION_KEY
+                + "=? AND " + FALLBACK_CHAT + "=?", new String[]{source, app, key, fallback}, false);
+    }
+
+    boolean deletePreview(Preview preview, boolean attachmentOnly) throws IOException {
+        if (preview.pageKey == null) return false;
+        String where = "id=? AND source=? AND package_name=? AND captured_at=? AND " + MESSAGE;
+        List<String> args = new ArrayList<>();
+        Collections.addAll(args, Long.toString(preview.pageKey.id), preview.source, preview.packageName,
+                Long.toString(preview.capturedAt));
+        Collections.addAll(args, identity(preview));
+        if (attachmentOnly) where += " AND " + MEDIA_ROWS;
+        return deleteSaved(where, args.toArray(new String[0]), attachmentOnly);
+    }
+
+    // Run on STORAGE so a file cannot gain a new reference between the transaction and unlink.
+    private boolean deleteSaved(String where, String[] args, boolean attachmentOnly) throws IOException {
+        SQLiteDatabase db = getWritableDatabase();
+        Set<File> files = new HashSet<>();
+        int changed;
+        db.beginTransaction();
+        try {
+            try (Cursor rows = db.query("previews",
+                    new String[]{"notification_key", "sender", "message_time", "body", "media_path",
+                            "source", "package_name"},
+                    where, args, null, null, null)) {
+                while (rows.moveToNext()) {
+                    String key = rows.getString(0);
+                    String source = rows.getString(5);
+                    if ("notification".equals(source)) {
+                        db.execSQL("INSERT OR IGNORE INTO deleted_notifications(fingerprint) VALUES(?)",
+                                new Object[]{fingerprint(rows.getString(6), key, rows.getString(1),
+                                        rows.getLong(2), rows.getString(3))});
+                    } else if ("archive".equals(source)) {
+                        db.execSQL("INSERT OR IGNORE INTO archive_baseline(media_key) VALUES(?)", new Object[]{key});
+                    }
+                    File file = MediaFiles.ownedAttachment(mediaDir.getParentFile(), rows.getString(4));
+                    if (file != null) files.add(file);
+                }
+            }
+            if (attachmentOnly) {
+                // Archive entries have no chat preview to keep.
+                changed = db.delete("previews", where + " AND source='archive'", args);
+                ContentValues noAttachment = new ContentValues();
+                noAttachment.putNull("media_path");
+                noAttachment.putNull("media_mime");
+                changed += db.update("previews", noAttachment, where + " AND source<>'archive'", args);
+            } else {
+                changed = db.delete("previews", where, args);
+            }
+            if (!files.isEmpty()) {
+                try (Cursor remaining = db.rawQuery(
+                        "SELECT DISTINCT media_path FROM previews WHERE media_path IS NOT NULL", null)) {
+                    while (!files.isEmpty() && remaining.moveToNext()) {
+                        files.remove(new File(remaining.getString(0)).getCanonicalFile());
+                    }
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        boolean complete = true;
+        for (File file : files) complete &= file.delete() || !file.exists();
+        if (!complete) {
+            recovered = false;
+            throw new IOException("Saved attachment cleanup incomplete");
+        }
+        return changed > 0;
     }
 
     static final class RetentionPreview {

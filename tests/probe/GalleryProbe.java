@@ -325,6 +325,13 @@ final class GalleryProbe {
         require(node != null && node.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Click " + label);
     }
 
+    static void pressDialog(UiAutomation automation, String label) {
+        String uppercase = label.toUpperCase(java.util.Locale.ROOT);
+        await(() -> find(automation, label) != null || find(automation, uppercase) != null,
+                "Missing dialog control " + label);
+        press(automation, find(automation, label) != null ? label : uppercase);
+    }
+
     private static AccessibilityNodeInfo find(UiAutomation automation, String label) {
         return findNode(automation.getRootInActiveWindow(), label, false);
     }

@@ -7,15 +7,15 @@ import android.widget.FrameLayout;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 
-/** Recognizes a page swipe without taking over pinches or zoomed photo drags. */
-final class MediaSwipeStage extends FrameLayout {
+/** Recognizes a horizontal swipe without interfering with vertical or multi-finger gestures. */
+final class HorizontalSwipeLayout extends FrameLayout {
     private final float threshold;
     private final BooleanSupplier canSwipe;
     private final IntConsumer move;
     private boolean tracking;
     private float startX, startY;
 
-    MediaSwipeStage(Context context, float threshold, BooleanSupplier canSwipe, IntConsumer move) {
+    HorizontalSwipeLayout(Context context, float threshold, BooleanSupplier canSwipe, IntConsumer move) {
         super(context);
         this.threshold = threshold;
         this.canSwipe = canSwipe;

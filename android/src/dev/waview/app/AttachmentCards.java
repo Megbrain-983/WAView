@@ -231,7 +231,8 @@ final class AttachmentCards {
             separator.setVisibility(dateLabel == null ? GONE : VISIBLE);
             int kind = MediaViewerActivity.kind(mime);
             boolean canOpen = path != null && kind != MediaViewerActivity.OTHER;
-            actions.setVisibility(path != null || !preview.body.isEmpty() ? VISIBLE : GONE);
+            actions.setVisibility(preview.pageKey != null || path != null || !preview.body.isEmpty()
+                    ? VISIBLE : GONE);
             actions.setOnClickListener(view -> menu(view, preview, canOpen, kind, sequence));
             image.setOnClickListener(canOpen ? view -> MediaViewerActivity.open(activity, preview, sequence) : null);
             image.setContentDescription(canOpen ? (kind == MediaViewerActivity.VIDEO ? "Open saved video" : "Open saved photo") : null);
@@ -282,6 +283,11 @@ final class AttachmentCards {
                 activity.chooseMediaDestination(preview);
                 return true;
             });
+            if (preview.pageKey != null) popup.getMenu().add(mediaScreen ? "Delete attachment" : "Delete saved preview")
+                    .setOnMenuItemClickListener(item -> {
+                        activity.confirmDeletePreview(preview, mediaScreen);
+                        return true;
+                    });
             popup.show();
         }
 

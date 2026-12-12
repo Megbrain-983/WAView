@@ -242,6 +242,46 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
+    void confirmDeleteConversation(String source, String app, String key, String fallback) {
+        confirmDeletion("Delete saved conversation?",
+                "This removes all saved previews in this conversation, including items hidden by search.",
+                store -> store.deleteConversation(source, app, key, fallback));
+    }
+
+    void confirmDeletePreview(MessageStore.Preview preview, boolean attachmentOnly) {
+        confirmDeletion(attachmentOnly ? "Delete saved attachment?" : "Delete saved preview?",
+                attachmentOnly ? "This removes the attachment from your WAView archive and keeps any saved chat text."
+                        : "This removes this saved preview and its attachment from WAView.",
+                store -> store.deletePreview(preview, attachmentOnly));
+    }
+
+    private interface Deletion {
+        boolean run(MessageStore store) throws IOException;
+    }
+
+    private void confirmDeletion(String title, String detail, Deletion deletion) {
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(detail + " WhatsApp messages and exported copies stay as they are.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Delete", (dialog, which) -> CaptureService.STORAGE.execute(() -> {
+                    String result;
+                    try {
+                        result = deletion.run(MessageStore.get(this)) ? "Deleted from WAView" : "Already removed";
+                    } catch (IOException | RuntimeException failure) {
+                        result = "Could not complete deletion";
+                    }
+                    String feedback = result;
+                    runOnUiThread(() -> {
+                        if (!isDestroyed()) {
+                            dashboard.dropThumbnailCache();
+                            toast(feedback);
+                        }
+                        UiUpdates.changed();
+                    });
+                })).show();
+    }
+
     void showArchiveSettings() {
         SharedPreferences settings = MediaArchive.settings(this);
         boolean configured = MediaArchive.configured(this);
