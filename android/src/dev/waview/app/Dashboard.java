@@ -35,7 +35,7 @@ final class Dashboard {
     private final MainActivity activity;
     private final CalmUi ui;
     private final LinearLayout root, nav, searchArea;
-    private final FrameLayout content;
+    private final HorizontalSwipeLayout content;
     private final Button[] tabs = new Button[3];
     private final View back, overflow, searchAction;
     private final ImageView logo;
@@ -48,6 +48,7 @@ final class Dashboard {
     private final MediaFilters mediaFilters;
     private final SetupCheck setupCheck;
     private final Runnable searchRefresh = this::refresh;
+    private final Runnable showLoadingMessage = this::displayLoading;
 
     private String query = "";
     private String historySource, historyApp, historyKey, historyFallback, historyTitle;
@@ -133,6 +134,7 @@ final class Dashboard {
         root.addView(mediaFilters.view);
         content = new HorizontalSwipeLayout(activity, ui.dp(64),
                 () -> page <= SETTINGS && !imeVisible, this::swipeTab);
+        content.followFinger();
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(ui.divider());
         nav = ui.row();
@@ -179,6 +181,7 @@ final class Dashboard {
         generation++;
         setupCheck.pause();
         root.removeCallbacks(searchRefresh);
+        root.removeCallbacks(showLoadingMessage);
         rememberPosition();
     }
 
@@ -220,6 +223,8 @@ final class Dashboard {
 
     private void navigate(int destination) {
         if (page == destination) return;
+        boolean tabs = page <= SETTINGS && destination <= SETTINGS;
+        int direction = Integer.compare(destination, page);
         rememberPosition();
         root.removeCallbacks(searchRefresh);
         generation++;
@@ -231,7 +236,9 @@ final class Dashboard {
         }
         page = destination;
         render();
-        if (ValueAnimator.areAnimatorsEnabled()) {
+        if (tabs) {
+            content.revealPage(direction);
+        } else if (ValueAnimator.areAnimatorsEnabled()) {
             content.setAlpha(0.88f);
             content.animate().alpha(1f).setDuration(120).start();
         }
@@ -283,6 +290,7 @@ final class Dashboard {
 
     private void render() {
         setupCheck.hide();
+        root.removeCallbacks(showLoadingMessage);
         content.animate().cancel();
         content.setAlpha(1f);
         content.removeAllViews();
@@ -743,6 +751,7 @@ final class Dashboard {
     }
 
     private void showChats(List<MessageStore.Conversation> rows, String term, int limit, boolean append) {
+        root.removeCallbacks(showLoadingMessage);
         rememberPosition();
         List<MessageStore.Conversation> visible = append ? new ArrayList<>(conversations.rows)
                 : new ArrayList<>();
@@ -776,6 +785,7 @@ final class Dashboard {
 
     private void showPreviews(List<MessageStore.Preview> rows, int limit, int screen, boolean append,
                               MediaSequence sequence) {
+        root.removeCallbacks(showLoadingMessage);
         rememberPosition();
         List<MessageStore.Preview> visible = append ? new ArrayList<>(visiblePreviews) : new ArrayList<>();
         visible.addAll(rows.subList(0, Math.min(rows.size(), limit)));
@@ -820,10 +830,17 @@ final class Dashboard {
     }
 
     private void showLoading() {
+        root.removeCallbacks(showLoadingMessage);
+        empty.setVisibility(View.GONE);
+        root.postDelayed(showLoadingMessage, 160);
+    }
+
+    private void displayLoading() {
         empty(page == MEDIA ? "Loading attachments…" : "Loading saved previews…", "", null, null);
     }
 
     private void empty(String name, String detail, String buttonLabel, Runnable action) {
+        root.removeCallbacks(showLoadingMessage);
         empty.setVisibility(View.VISIBLE);
         emptyTitle.setText(name);
         emptyDetail.setText(detail);
