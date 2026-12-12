@@ -87,8 +87,11 @@ jobs:
             "$sdk_tools/avdmanager" create avd --name "$avd" --package "$image" \
               --path "$ANDROID_AVD_HOME/$avd.avd" --device pixel_6 <<< no
             "$emulator" -list-avds | grep -Fx "$avd"
-            "$emulator" -avd "$avd" -port 5554 -no-window -no-audio -no-snapshot \
-              -gpu swiftshader -memory 4096 > "$RUNNER_TEMP/waview-emulator.log" 2>&1 &
+            config="$ANDROID_AVD_HOME/$avd.avd/config.ini"
+            sed -i '/^disk\.dataPartition\.size[[:space:]]*=/d' "$config"
+            printf '\ndisk.dataPartition.size=8G\n' >> "$config"
+            "$emulator" -avd "$avd" -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim \
+              -gpu swiftshader -memory 4096 -cores 4 > "$RUNNER_TEMP/waview-emulator.log" 2>&1 &
             emulator_pid=$!
             trap 'tail -60 "$RUNNER_TEMP/waview-emulator.log"; kill "$emulator_pid" 2>/dev/null || true' EXIT
             timeout 240 bash -c '
@@ -97,6 +100,7 @@ jobs:
                 sleep 2
               done
             ' bash "$emulator_pid"
+            adb shell df -h /data
             adb install --no-incremental build/release/WAView.apk
             launch="$(adb shell am start -W -n dev.waview.app/.MainActivity)"
             printf '%s\n' "$launch"
@@ -105,6 +109,8 @@ jobs:
             adb emu kill
             wait "$emulator_pid" || true
             trap - EXIT
+            "$sdk_tools/avdmanager" delete avd --name "$avd"
+            "$sdk_tools/sdkmanager" --uninstall "$image"
           done
       - name: Attach verified APKs and checksums to a draft
         env:
