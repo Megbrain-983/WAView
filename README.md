@@ -9,6 +9,9 @@ is switched off. There is no cloud service, polling loop, root access or WhatsAp
 
 ## Install on your phone
 
+Play Protect blocked the GitHub APK on a reported Android 16 device.
+[Known limitation and appeal status](docs/PLAY_PROTECT.md)
+
 1. Tap **Download APK** above from your Android phone. Open **WAView.apk** in your browser's downloads and tap **Install**. If Android asks for permission to install apps from that source, grant it for this installation and turn it off afterward.
 2. If Play Protect blocks installation, stop and report the exact warning, phone model and Android version in [GitHub issues](https://github.com/Megbrain-983/WAView/issues). Keep Play Protect enabled. Some devices may also restrict notification access after installation. Capture requires Android to allow it. [Play Protect guidance](https://developers.google.com/android/play-protect/warning-dev-guidance)
 3. Open WAView and tap **Check setup → Enable access**. Read the disclosure, choose **Agree and open settings** if you want capture, and enable **WAView message capture** in Android settings. Return to WAView and look for **Capture active**. You can also use the app for manual imports with capture off.

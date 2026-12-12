@@ -95,6 +95,7 @@ Use a consenting contact and synthetic test messages and media.
 
 A live WhatsApp test message and photo were captured and archived on the
 Moto G84 using the production-signed candidate. Real notification and media
-folder revocation still need the manual checks above. The reported Play
-Protect block occurred on a different device. The USB upgrade and emulator
-installs do not verify the affected browser and installer path.
+folder revocation still need the manual checks above. On a separate Android
+16 phone, a user reported that Play Protect blocked installation of the
+published 0.3.8 APK downloaded from GitHub. The exact warning and installer
+app are pending. [Play Protect appeal](PLAY_PROTECT.md)

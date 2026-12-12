@@ -17,3 +17,10 @@ warning with your phone model and Android version. [Install guide](https://githu
 
 `WAView-v0.3.8.apk` contains the same bytes as `WAView.apk`.
 `SHA256SUMS.txt` contains both SHA-256 checksums.
+
+### Known installation issue
+
+Play Protect blocked the GitHub APK on a reported Android 16 device. Keep
+Play Protect enabled and send the exact warning, phone model, and installer
+app when reporting this issue.
+[Play Protect appeal and status](https://github.com/Megbrain-983/WAView/blob/main/docs/PLAY_PROTECT.md)

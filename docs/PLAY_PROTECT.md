@@ -1,5 +1,10 @@
 # Google Play Protect appeal
 
+A user reported that Play Protect blocked the GitHub download of WAView 0.3.8
+during installation on an Android 16 phone. The full warning, phone model,
+country, and installer app are pending. Those details can identify the
+specific Play Protect classification.
+
 Google lists notification-listener access as a trigger for enhanced fraud
 protection when APKs are installed from online sources in affected markets.
 WAView declares a notification-listener service protected by
@@ -33,23 +38,32 @@ separately. [Privacy policy](../PRIVACY.md) · [Google's disclosure guidance](ht
 
 ## Submit evidence
 
-1. On the affected Android device, reproduce with the exact production APK
-   and the usual browser download and Android installer. Record the exact
-   warning and capture a redacted screenshot. Record the device model, Android
-   version, market, installer and Play Protect status.
-2. Prepare the signed APK or reviewer-accessible URL, version name and code,
-   SHA-256 file digest, signing certificate fingerprint, source commit,
-   privacy policy URL, and screenshots of disclosure, Android consent,
-   and revocation. Use synthetic messages and attachments.
-3. Open **File a Play Protect appeal** in Google's developer guidance. Record
-   the case number and outcome. Retest the same APK and installer path on
-   the affected device before reporting a resolution.
+| Field | WAView 0.3.8 |
+| --- | --- |
+| Package and version | `dev.waview.app`, version code `13` |
+| Signed APK | [WAView-v0.3.8.apk](https://github.com/Megbrain-983/WAView/releases/download/v0.3.8/WAView-v0.3.8.apk) |
+| APK SHA-256 | `b4a70273a099cd937da116e674c7f39d9f8a500df04d67bd7748559381b97f14` |
+| Signing certificate SHA-256 | `e37c4cbf4c2c36fdfc2b2a6f7de7216370ac5bb2f25ea505ff45a1a6e157970a` |
+| Tagged source | [e1cabad](https://github.com/Megbrain-983/WAView/commit/e1cabad4e74a18e9a1c6fac87b69ab5e9600c144) |
+| Privacy policy | [WAView privacy policy](https://github.com/Megbrain-983/WAView/blob/main/PRIVACY.md) |
+
+1. Capture the full warning and a redacted screenshot on the affected device.
+   Record its model, OS build, country, and the app that opened the APK. Use
+   synthetic data in screenshots of WAView consent and revocation.
+2. Google's appeal form asks for the SHA-256 of the APK uploaded to VirusTotal.
+   Use only the public release APK for that submission and check its reported
+   hash against the table. Enter the developer's contact email and the package
+   name in Google's form. Include the affected device details, warning, and
+   release and privacy links in the supporting information.
    [Google's appeal form](https://support.google.com/googleplay/android-developer/contact/protectappeals)
+3. Retest the same APK through the same installer on the affected device with
+   Play Protect enabled before reporting a resolution.
 
 ## Appeal text
 
-> Please review the Play Protect warning shown when installing WAView
-> (`dev.waview.app`, 0.3.8, version code 13). WAView is an offline, user-controlled
+> Please review the Play Protect block reported during installation of
+> WAView (`dev.waview.app`, 0.3.8, version code 13) from GitHub Releases on
+> an Android 16 phone. WAView is an offline, user-controlled
 > archive for WhatsApp and WhatsApp Business notification previews on the
 > owner's device. Android notification access is essential to this feature.
 > The app discloses the data and purpose before opening Android settings
