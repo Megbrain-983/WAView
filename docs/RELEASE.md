@@ -39,11 +39,14 @@ restore to migrate existing history. [Android apksigner](https://developer.andro
    `vMAJOR.MINOR.PATCH` tag. If GitHub misses a tag push, dispatch the workflow
    on `main` with the existing tag.
 3. The workflow tests the source, signs and verifies the APK, and checks
-   clean installation on Android 11 and 17 before creating a draft release with both a versioned APK and a stable `WAView.apk`
+   clean installation on Android 13 and 15 before creating a draft release
+   with both a versioned APK and a stable `WAView.apk`
    download name. Download those assets into an empty directory and run
    `sha256sum --check SHA256SUMS.txt` there. From the matching checkout,
    run `bash verify-release.sh /path/to/WAView.apk vMAJOR.MINOR.PATCH`.
 4. Test the draft APK on Android and record results and any restrictions.
+   To rerun the clean-install checks on the exact draft files, dispatch the
+   workflow with the tag and select **Test the existing draft APK**.
    Publish the draft as the latest release once signing and security checks
    pass. The stable README download URL follows the latest published release.
 

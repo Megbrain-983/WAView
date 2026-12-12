@@ -9,6 +9,10 @@ on:
         description: Existing release tag
         required: true
         type: string
+      verify_draft:
+        description: Test the existing draft APK
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -54,7 +58,18 @@ jobs:
         run: |
           bash tests/check-dashboard.sh
           bash tests/check-media.sh
+      - name: Verify the existing draft APK
+        if: inputs.verify_draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" == true ]]
+          gh release download "$RELEASE_TAG" --dir build/release \
+            --pattern WAView.apk --pattern "WAView-$RELEASE_TAG.apk" --pattern SHA256SUMS.txt
+          (cd build/release && sha256sum --check SHA256SUMS.txt && cmp WAView.apk "WAView-$RELEASE_TAG.apk")
+          bash verify-release.sh build/release/WAView.apk "$RELEASE_TAG"
       - name: Build and verify production APK
+        if: ${{ !inputs.verify_draft }}
         env:
           WAVIEW_RELEASE_KEYSTORE_BASE64: ${{ secrets.WAVIEW_RELEASE_KEYSTORE_BASE64 }}
           WAVIEW_RELEASE_STORE_PASSWORD: ${{ secrets.WAVIEW_RELEASE_STORE_PASSWORD }}
@@ -68,7 +83,7 @@ jobs:
           unset WAVIEW_RELEASE_KEYSTORE_BASE64
           bash build.sh --release
           bash verify-release.sh build/release/WAView.apk "$RELEASE_TAG"
-      - name: Verify clean installs on Android 11 and Android 17
+      - name: Verify clean installs on Android 13 and Android 15
         run: |
           sudo chmod a+rw /dev/kvm
           sdk_tools="$ANDROID_HOME/cmdline-tools/latest/bin"
@@ -80,7 +95,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           "$sdk_tools/sdkmanager" platform-tools emulator
           adb version
-          for api in 30 37.0; do
+          for api in 33 35; do
             image="system-images;android-$api;google_apis;x86_64"
             avd="waview-$api"
             "$sdk_tools/sdkmanager" "$image"
@@ -113,6 +128,7 @@ jobs:
             "$sdk_tools/sdkmanager" --uninstall "$image"
           done
       - name: Attach verified APKs and checksums to a draft
+        if: ${{ !inputs.verify_draft }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

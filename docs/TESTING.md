@@ -81,6 +81,8 @@ Use a consenting contact and synthetic test messages and media.
 - The Android probe passed on a Moto G84 5G (Android 15, API 35), including
   synthetic notification capture, media recovery, archive and privacy
   behavior, and a signed fixture upgrade from source revision `f380b97`.
+  The setup probe verified that Cancel stays in WAView and Agree opens the
+  Android notification settings path.
 - On the Moto G84, Android accepted a production-signed in-place upgrade
   from WAView 0.3.7 (version code 12) to 0.3.8 (version code 13). The existing
   app data directory was retained and the app launched.
@@ -88,9 +90,10 @@ Use a consenting contact and synthetic test messages and media.
   fingerprint, signing lineage, package, permission and version checks.
   The verification script rejected a development signer and a mismatched tag.
 - The release workflow installs and launches the signed APK on fresh
-  Android 11 and Android 17 emulators before creating a draft.
+  Android 13 and Android 15 emulators before publication.
 
-Real WhatsApp notification delivery after Android revocation and real media
+A live WhatsApp test message and photo were captured and archived on the
+Moto G84 using the production-signed candidate. Real notification and media
 folder revocation still need the manual checks above. The reported Play
 Protect block occurred on a different device. The USB upgrade and emulator
 installs do not verify the affected browser and installer path.
