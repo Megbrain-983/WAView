@@ -73,16 +73,30 @@ jobs:
           sudo chmod a+rw /dev/kvm
           sdk_tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           emulator="$ANDROID_HOME/emulator/emulator"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/waview-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           export ADB_SERIAL=emulator-5554
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$sdk_tools/sdkmanager" platform-tools emulator
+          adb version
           for api in 30 37.0; do
             image="system-images;android-$api;google_apis;x86_64"
-            "$sdk_tools/sdkmanager" emulator "$image"
-            "$sdk_tools/avdmanager" create avd --name "waview-$api" --package "$image" --device pixel_6 <<< no
-            "$emulator" -avd "waview-$api" -port 5554 -no-window -no-audio -no-snapshot \
+            avd="waview-$api"
+            "$sdk_tools/sdkmanager" "$image"
+            "$sdk_tools/avdmanager" create avd --name "$avd" --package "$image" \
+              --path "$ANDROID_AVD_HOME/$avd.avd" --device pixel_6 <<< no
+            "$emulator" -list-avds | grep -Fx "$avd"
+            "$emulator" -avd "$avd" -port 5554 -no-window -no-audio -no-snapshot \
               -gpu swiftshader -memory 4096 > "$RUNNER_TEMP/waview-emulator.log" 2>&1 &
             emulator_pid=$!
             trap 'tail -60 "$RUNNER_TEMP/waview-emulator.log"; kill "$emulator_pid" 2>/dev/null || true' EXIT
-            timeout 240 bash -c 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed)" == 1 ]]; do sleep 2; done'
+            timeout 240 bash -c '
+              until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null)" == 1 ]]; do
+                kill -0 "$1" || exit 1
+                sleep 2
+              done
+            ' bash "$emulator_pid"
             adb install --no-incremental build/release/WAView.apk
             launch="$(adb shell am start -W -n dev.waview.app/.MainActivity)"
             printf '%s\n' "$launch"
