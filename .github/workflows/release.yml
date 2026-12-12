@@ -1,0 +1,86 @@
+name: Signed APK release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  draft-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Verify Android SDK
+        run: |
+          source ./sdk-env.sh
+          if ! sdk_ready; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+      - name: Run host regression tests
+        run: |
+          bash tests/check-dashboard.sh
+          bash tests/check-media.sh
+      - name: Build and verify production APK
+        env:
+          WAVIEW_RELEASE_KEYSTORE_BASE64: ${{ secrets.WAVIEW_RELEASE_KEYSTORE_BASE64 }}
+          WAVIEW_RELEASE_STORE_PASSWORD: ${{ secrets.WAVIEW_RELEASE_STORE_PASSWORD }}
+          WAVIEW_RELEASE_KEY_PASSWORD: ${{ secrets.WAVIEW_RELEASE_KEY_PASSWORD }}
+        run: |
+          umask 077
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/waview-signing.XXXXXX")"
+          trap 'rm -rf -- "$signing_dir"' EXIT
+          export WAVIEW_RELEASE_KEYSTORE="$signing_dir/release.p12"
+          printf '%s' "${WAVIEW_RELEASE_KEYSTORE_BASE64:?Production keystore secret required}" | base64 --decode > "$WAVIEW_RELEASE_KEYSTORE"
+          unset WAVIEW_RELEASE_KEYSTORE_BASE64
+          bash build.sh --release
+          bash verify-release.sh build/release/WAView.apk "$GITHUB_REF_NAME"
+      - name: Verify clean installs on Android 11 and Android 17
+        run: |
+          sudo chmod a+rw /dev/kvm
+          sdk_tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          emulator="$ANDROID_HOME/emulator/emulator"
+          export ADB_SERIAL=emulator-5554
+          for api in 30 37.0; do
+            image="system-images;android-$api;google_apis;x86_64"
+            "$sdk_tools/sdkmanager" emulator "$image"
+            "$sdk_tools/avdmanager" create avd --name "waview-$api" --package "$image" --device pixel_6 <<< no
+            "$emulator" -avd "waview-$api" -port 5554 -no-window -no-audio -no-snapshot \
+              -gpu swiftshader -memory 4096 > "$RUNNER_TEMP/waview-emulator.log" 2>&1 &
+            emulator_pid=$!
+            trap 'tail -60 "$RUNNER_TEMP/waview-emulator.log"; kill "$emulator_pid" 2>/dev/null || true' EXIT
+            timeout 240 bash -c 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed)" == 1 ]]; do sleep 2; done'
+            adb install --no-incremental build/release/WAView.apk
+            launch="$(adb shell am start -W -n dev.waview.app/.MainActivity)"
+            printf '%s\n' "$launch"
+            grep -Fxq 'Status: ok' <<< "$launch"
+            adb shell pidof dev.waview.app
+            adb emu kill
+            wait "$emulator_pid" || true
+            trap - EXIT
+          done
+      - name: Attach verified APKs and checksums to a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd build/release
+          versioned="WAView-$GITHUB_REF_NAME.apk"
+          cp WAView.apk "$versioned"
+          sha256sum WAView.apk "$versioned" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "WAView ${GITHUB_REF_NAME#v}" \
+            --notes-file ../../docs/release-notes.md "$versioned" WAView.apk SHA256SUMS.txt

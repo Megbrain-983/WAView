@@ -5,10 +5,12 @@ import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.os.SystemClock;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
@@ -53,6 +55,7 @@ final class GalleryProbe {
             await(() -> find(automation, "Notification access required") != null, "Permission state");
             press(automation, "Notification access required");
             await(() -> find(automation, "Check setup") != null, "Capture row opens setup");
+            verifyDisclosure(instrumentation, automation);
             press(automation, "Back");
             await(() -> findPrefix(automation, "125 saved previews") != null, "Home storage summary");
             instrumentation.runOnMainSync(() -> findView(activity.getWindow().getDecorView(), EditText.class)
@@ -153,6 +156,24 @@ final class GalleryProbe {
             Activity current = monitor.getLastActivity();
             instrumentation.removeMonitor(monitor);
             instrumentation.runOnMainSync(() -> (current == null ? activity : current).finish());
+        }
+    }
+
+    private static void verifyDisclosure(Instrumentation instrumentation, UiAutomation automation) {
+        Instrumentation.ActivityMonitor settings = instrumentation.addMonitor(
+                new IntentFilter(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), null, true);
+        try {
+            press(automation, "Enable access");
+            await(() -> find(automation, "Allow notification capture?") != null, "Notification disclosure missing");
+            pressDialog(automation, "Cancel");
+            await(() -> find(automation, "Check setup") != null, "Cancel did not return to setup");
+            require(settings.getHits() == 0, "Cancel opened Android settings");
+
+            press(automation, "Enable access");
+            pressDialog(automation, "Agree and open settings");
+            await(() -> settings.getHits() == 1, "Agree did not open Android settings");
+        } finally {
+            instrumentation.removeMonitor(settings);
         }
     }
 

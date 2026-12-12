@@ -1,34 +1,21 @@
-# WAView 0.3.7
+# WAView
+
+**[Download APK for Android 11 and newer](https://github.com/Megbrain-983/WAView/releases/latest/download/WAView.apk)** · [Release notes and checksums](https://github.com/Megbrain-983/WAView/releases/latest)
 
 A small, offline Android app that archives WhatsApp notification previews on your own phone.
 It uses Android's notification listener and private SQLite storage. The system delivers
 events when notifications change, so the phone can continue capturing while your laptop
 is switched off. There is no cloud service, polling loop, root access or WhatsApp login.
 
-This repository contains the Android app source, build scripts and tests.
-Build the APK locally on Ubuntu with `bash build.sh --setup`. The build writes
-the signed APK to `build/WAView.apk`.
+## Install on your phone
 
-## Install and test
+1. Tap **Download APK** above from your Android phone. Open **WAView.apk** in your browser's downloads and tap **Install**. If Android asks for permission to install apps from that source, grant it for this installation and turn it off afterward.
+2. If Play Protect blocks installation, stop and report the exact warning, phone model and Android version in [GitHub issues](https://github.com/Megbrain-983/WAView/issues). Keep Play Protect enabled. Some devices may also restrict notification access after installation. Capture requires Android to allow it. [Play Protect guidance](https://developers.google.com/android/play-protect/warning-dev-guidance)
+3. Open WAView and tap **Check setup → Enable access**. Read the disclosure, choose **Agree and open settings** if you want capture, and enable **WAView message capture** in Android settings. Return to WAView and look for **Capture active**. You can also use the app for manual imports with capture off.
 
-1. Install `build/WAView.apk` on your own Android 11 or newer phone.
-   Android may require you to allow APK installation from the app opening the file.
-2. Open WAView and tap Notification access. Enable access for WAView message capture.
-   Android may require an extra confirmation for a sideloaded app.
-3. Return to WAView. The status should say Capture active.
-4. Make sure WhatsApp shows actual message text in its notification previews.
-5. Test with a consenting contact. While the WhatsApp chat is closed, receive a distinctive
-   test message, wait for its notification, then have the contact use Delete for everyone.
-6. Open WAView and search for the test string. It should still be present if it was captured.
-   Repeat with your phone locked and your laptop off.
+For an update, install the new APK over WAView. Version 0.3.8 carries signing lineage for the original WAView certificate. If Android rejects the update due to an incompatible certificate, keep your existing installation and make an [encrypted backup](docs/BACKUP.md) before considering a move. Uninstalling deletes the app’s private history.
 
-Notification access is a sensitive permission. The service filters incoming events
-to WhatsApp and WhatsApp Business package names before extracting anything.
-The APK has no INTERNET permission. Data lives in private app storage.
-The app has explicit Export and Clear buttons.
-Use **Settings → Privacy** to pause capture, open Android's notification
-access controls. See the [privacy policy](PRIVACY.md) and
-[threat model](docs/THREAT_MODEL.md).
+WAView processes WhatsApp and WhatsApp Business previews and available attachments in private app storage. Use **Settings → Privacy** to pause capture or revoke notification access. See the [privacy policy](PRIVACY.md), [security reporting](SECURITY.md), and [threat model](docs/THREAT_MODEL.md).
 
 ## Behavior and limits
 
@@ -127,16 +114,10 @@ Install via USB (with USB debugging enabled) if desired:
 
     bash build.sh && adb install -r build/WAView.apk
 
-The build script uses aapt2, javac, d8, zipalign and apksigner. It checks for a previously downloaded WAView-dev-signing.p12 in the project and ~/Downloads. No Gradle or Android Studio
-is required. For the initial downloadable APK's future updates, keep the separately
-provided WAView-dev-signing.p12 private and use it when rebuilding:
-
-    WAVIEW_KEYSTORE=/path/to/WAView-dev-signing.p12 bash build.sh
-
-This is a development signing key protected by the conventional development password
-used by build.sh. Do not publish it or commit it to Git. A different signing key
-cannot update an existing installation in place. The default build generates a separate
-local development key if needed.
+The build script uses aapt2, javac, d8, zipalign and apksigner. It creates a local
+development key unless you explicitly set `WAVIEW_KEYSTORE` to an existing development
+keystore. Android requires compatible certificates for in-place updates. See
+[production signing and release](docs/RELEASE.md) for the release build.
 
 ## Optional Ubuntu viewer
 

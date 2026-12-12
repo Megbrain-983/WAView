@@ -11,6 +11,9 @@ until you explicitly export or save a copy.
   WAView filters by the WhatsApp and WhatsApp Business packages before
   extracting previews or attachment URIs. Saved items can include chat and
   sender names, message text, timestamps, and copies of available attachments.
+  Capture can run while WAView is closed. WAView presents this disclosure
+  before opening Android's notification settings. Capture starts after you
+  grant access in Android. You can cancel and still import files manually.
 - The media archive is opt-in. It uses Android's read grant for the folder
   you choose. WAView scans supported photo and video directories inside it and
   saves its own copies. [Android document and folder access](https://developer.android.com/training/data-storage/shared/documents-files)
@@ -40,3 +43,5 @@ until you explicitly export or save a copy.
 WAView's opt-in diagnostics use fixed outcome labels, counts, and durations.
 For support, share a synthetic reproduction and your Android version through
 [GitHub issues](https://github.com/Megbrain-983/WAView/issues).
+
+Report a security issue privately through the [security policy](SECURITY.md).

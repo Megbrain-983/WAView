@@ -4,15 +4,17 @@ cd "$(dirname "$0")"
 source ./sdk-env.sh
 
 setup=0
-case "${1:-}" in
-    "") ;;
-    --setup) setup=1; shift ;;
-    -h|--help)
-        printf 'Usage: bash build.sh [--setup]\n--setup installs missing Android SDK components before building.\n'
-        exit 0 ;;
-    *) echo "Unknown option: $1" >&2; exit 2 ;;
-esac
-[[ "$#" -eq 0 ]] || { echo "Unexpected arguments." >&2; exit 2; }
+release=0
+for option in "$@"; do
+    case "$option" in
+        --setup) setup=1 ;;
+        --release) release=1 ;;
+        -h|--help)
+            printf 'Usage: bash build.sh [--setup] [--release]\n'
+            exit 0 ;;
+        *) echo "Unknown option: $option" >&2; exit 2 ;;
+    esac
+done
 
 for tool in java keytool zip; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -42,33 +44,36 @@ if ! sdk_ready; then
 fi
 sdk_ready || { echo "SDK setup incomplete." >&2; exit 1; }
 
-# Reuse the same signing key for updates. Never create a key at an explicitly
-# specified path: a typo must not silently generate a different identity.
-if [[ -n "${WAVIEW_KEYSTORE:-}" ]]; then
-    keystore="$WAVIEW_KEYSTORE"
-    [[ -f "$keystore" ]] || { echo "Signing key not found: $keystore" >&2; exit 1; }
-elif [[ -f "$PWD/WAView-dev-signing.p12" ]]; then
-    keystore="$PWD/WAView-dev-signing.p12"
-elif [[ -f "$HOME/Downloads/WAView-dev-signing.p12" ]]; then
-    keystore="$HOME/Downloads/WAView-dev-signing.p12"
+output="$PWD/build"
+if (( release )); then
+    : "${WAVIEW_RELEASE_KEYSTORE:?Set WAVIEW_RELEASE_KEYSTORE to the production keystore path.}"
+    : "${WAVIEW_RELEASE_STORE_PASSWORD:?Set WAVIEW_RELEASE_STORE_PASSWORD.}"
+    [[ -f "$WAVIEW_RELEASE_KEYSTORE" ]] || { echo "Production keystore not found." >&2; exit 1; }
+    output="$PWD/build/release"
+    signing=(--ks "$WAVIEW_RELEASE_KEYSTORE" --ks-key-alias waview
+        --ks-pass env:WAVIEW_RELEASE_STORE_PASSWORD
+        --lineage signing/waview.lineage --rotation-min-sdk-version 28
+        --v1-signing-enabled false --v2-signing-enabled false --v4-signing-enabled false)
+    if [[ -n "${WAVIEW_RELEASE_KEY_PASSWORD:-}" ]]; then
+        signing+=(--key-pass env:WAVIEW_RELEASE_KEY_PASSWORD)
+    fi
 else
-    keystore="${XDG_DATA_HOME:-$HOME/.local/share}/waview/debug.p12"
+    keystore="${WAVIEW_KEYSTORE:-${XDG_DATA_HOME:-$HOME/.local/share}/waview/debug.p12}"
+    if [[ ! -f "$keystore" ]]; then
+        [[ -z "${WAVIEW_KEYSTORE:-}" ]] || { echo "Development keystore not found." >&2; exit 1; }
+        echo "Creating a local development signing key."
+        mkdir -p "$(dirname "$keystore")"
+        (umask 077; keytool -genkeypair -keystore "$keystore" -storetype PKCS12 \
+            -storepass android -keypass android -alias waview -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=WAView Development")
+    fi
+    signing=(--ks "$keystore" --ks-key-alias waview --ks-pass pass:android --key-pass pass:android)
 fi
-
-if [[ ! -f "$keystore" ]]; then
-    echo "Creating a local development signing key (for new installations only)."
-    echo "To update a previously downloaded APK, use its original signing key instead."
-    mkdir -p "$(dirname "$keystore")"
-    (umask 077; keytool -genkeypair -keystore "$keystore" -storetype PKCS12 \
-        -storepass android -keypass android -alias waview -keyalg RSA -keysize 2048 \
-        -validity 10000 -dname "CN=WAView Development")
-fi
-echo "Signing with: $keystore"
 
 # Stage the new package privately. Preserve any older successful build if a
 # later compilation, signing or verification step fails.
-mkdir -p build
-work="$(mktemp -d "$PWD/build/.work.XXXXXX")"
+mkdir -p "$output"
+work="$(mktemp -d "$output/.work.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/classes" "$work/dex"
 
@@ -87,15 +92,17 @@ echo "[3/5] Converting Java bytecode to DEX..."
 (cd "$work/dex" && zip -q -0 "$work/unsigned.apk" classes*.dex)
 echo "[4/5] Aligning and signing APK..."
 "$tools_dir/zipalign" -f -p 4 "$work/unsigned.apk" "$work/aligned.apk"
-"$tools_dir/apksigner" sign --ks "$keystore" --ks-key-alias waview \
-    --ks-pass pass:android --key-pass pass:android --out "$work/WAView.apk" "$work/aligned.apk"
+"$tools_dir/apksigner" sign "${signing[@]}" --out "$work/WAView.apk" "$work/aligned.apk"
 echo "[5/5] Verifying signed APK..."
-"$tools_dir/apksigner" verify --verbose "$work/WAView.apk"
-[[ -s "$work/WAView.apk" ]] || { echo "APK file missing or empty." >&2; exit 1; }
-mv -f -- "$work/WAView.apk" build/WAView.apk
-if [[ -f "$work/WAView.apk.idsig" ]]; then
-    mv -f -- "$work/WAView.apk.idsig" build/WAView.apk.idsig
+if (( release )); then
+    bash ./verify-release.sh "$work/WAView.apk"
 else
-    rm -f -- build/WAView.apk.idsig
+    "$tools_dir/apksigner" verify --verbose "$work/WAView.apk"
 fi
-echo "APK ready: $PWD/build/WAView.apk"
+mv -f -- "$work/WAView.apk" "$output/WAView.apk"
+if [[ -f "$work/WAView.apk.idsig" ]]; then
+    mv -f -- "$work/WAView.apk.idsig" "$output/WAView.apk.idsig"
+else
+    rm -f -- "$output/WAView.apk.idsig"
+fi
+echo "APK ready: $output/WAView.apk"

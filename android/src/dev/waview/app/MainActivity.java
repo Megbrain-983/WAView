@@ -127,6 +127,20 @@ public final class MainActivity extends Activity {
     }
 
     void notificationAccess() {
+        new AlertDialog.Builder(this)
+                .setTitle("Allow notification capture?")
+                .setMessage("Android notification access can deliver notifications from other apps. "
+                        + "WAView only reads message previews and available attachments from WhatsApp "
+                        + "and WhatsApp Business. It saves chat and sender names, text, timestamps, "
+                        + "and available copies privately on this device, even when WAView is closed. "
+                        + "WAView does not upload this data. You can pause capture or revoke access under "
+                        + "Settings → Privacy. Previously saved history stays available until you delete it.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Agree and open settings", (dialog, which) -> openNotificationSettings())
+                .show();
+    }
+
+    private void openNotificationSettings() {
         try {
             startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
         } catch (android.content.ActivityNotFoundException | SecurityException failure) {
@@ -141,7 +155,7 @@ public final class MainActivity extends Activity {
         try {
             startActivity(detail);
         } catch (android.content.ActivityNotFoundException | SecurityException failure) {
-            notificationAccess();
+            openNotificationSettings();
         }
     }
 
