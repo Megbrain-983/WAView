@@ -28,7 +28,8 @@ final class PlaybackProbe {
                 Files.copy(input, clip.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
             viewer = (MediaViewerActivity) instrumentation.startActivitySync(
-                    new Intent(context, MediaViewerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    new Intent(context, MediaViewerActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
                             .putExtra("attachment_path", clip.getAbsolutePath())
                             .putExtra("attachment_mime", "video/mp4"));
             MediaViewerActivity screen = viewer;

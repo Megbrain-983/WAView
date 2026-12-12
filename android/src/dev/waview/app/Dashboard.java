@@ -681,7 +681,9 @@ final class Dashboard {
                         List<MessageStore.Preview> previews = screen == MEDIA
                                 ? store.attachments(type, availability, before, limit + 1)
                                 : store.conversationHistory(source, app, key, fallback, historyTerm, before, limit + 1);
-                        deliver(request, () -> showPreviews(previews, limit, screen, append));
+                        MediaSequence sequence = screen == MEDIA ? MediaSequence.gallery(type, availability)
+                                : MediaSequence.history(source, app, key, fallback, historyTerm);
+                        deliver(request, () -> showPreviews(previews, limit, screen, append, sequence));
                 }
             } catch (RuntimeException failure) {
                 deliver(request, () -> {
@@ -756,14 +758,15 @@ final class Dashboard {
         restoreList();
     }
 
-    private void showPreviews(List<MessageStore.Preview> rows, int limit, int screen, boolean append) {
+    private void showPreviews(List<MessageStore.Preview> rows, int limit, int screen, boolean append,
+                              MediaSequence sequence) {
         rememberPosition();
         List<MessageStore.Preview> visible = append ? new ArrayList<>(visiblePreviews) : new ArrayList<>();
         visible.addAll(rows.subList(0, Math.min(rows.size(), limit)));
         visiblePreviews = visible;
         updatePage(rows.size() > limit, visible.size(),
                 visible.isEmpty() ? null : visible.get(visible.size() - 1).pageKey);
-        attachmentCards.replace(visible);
+        attachmentCards.replace(visible, sequence);
         if (screen == MEDIA) {
             boolean available = visible.stream().anyMatch(row -> row.mediaPath != null);
             mediaSummary.setVisibility(!available && !visible.isEmpty()

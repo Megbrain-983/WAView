@@ -39,7 +39,8 @@ final class PhotoZoomProbe {
                 }
             }
             viewer = (MediaViewerActivity) instrumentation.startActivitySync(
-                    new Intent(context, MediaViewerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    new Intent(context, MediaViewerActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
                             .putExtra("attachment_path", photo.getAbsolutePath())
                             .putExtra("attachment_mime", "image/jpeg"));
             MediaViewerActivity screen = viewer;

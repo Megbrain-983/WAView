@@ -57,7 +57,12 @@ final class AttachmentCards {
     }
 
     void replace(List<MessageStore.Preview> rows) {
+        replace(rows, null);
+    }
+
+    void replace(List<MessageStore.Preview> rows, MediaSequence sequence) {
         activeAdapter.rows = rows;
+        activeAdapter.sequence = sequence;
         activeAdapter.notifyDataSetChanged();
     }
 
@@ -69,6 +74,7 @@ final class AttachmentCards {
     private final class Adapter extends BaseAdapter {
         final boolean mediaScreen;
         List<MessageStore.Preview> rows = Collections.emptyList();
+        MediaSequence sequence;
 
         Adapter(boolean mediaScreen) {
             this.mediaScreen = mediaScreen;
@@ -83,10 +89,10 @@ final class AttachmentCards {
         @Override public View getView(int position, View recycled, ViewGroup parent) {
             if (mediaScreen) {
                 GridRow row = recycled instanceof GridRow ? (GridRow) recycled : new GridRow();
-                row.first.bind(getItem(position), null);
+                row.first.bind(getItem(position), null, sequence);
                 int next = position * 2 + 1;
                 row.second.setVisibility(next < rows.size() ? View.VISIBLE : View.INVISIBLE);
-                if (next < rows.size()) row.second.bind(rows.get(next), null);
+                if (next < rows.size()) row.second.bind(rows.get(next), null, sequence);
                 else row.second.cancel();
                 return row;
             }
@@ -96,7 +102,7 @@ final class AttachmentCards {
             row.bind(preview, position == 0 || !day.equals(day(rows.get(position - 1).messageTime))
                     ? android.text.format.DateUtils.formatDateTime(activity, preview.messageTime,
                             android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_YEAR)
-                    : null);
+                    : null, sequence);
             return row;
         }
     }
@@ -206,7 +212,7 @@ final class AttachmentCards {
             binding++;
         }
 
-        void bind(MessageStore.Preview preview, String dateLabel) {
+        void bind(MessageStore.Preview preview, String dateLabel, MediaSequence sequence) {
             cancel();
             int token = ++binding;
             int epoch = cacheEpoch;
@@ -226,8 +232,8 @@ final class AttachmentCards {
             int kind = MediaViewerActivity.kind(mime);
             boolean canOpen = path != null && kind != MediaViewerActivity.OTHER;
             actions.setVisibility(path != null || !preview.body.isEmpty() ? VISIBLE : GONE);
-            actions.setOnClickListener(view -> menu(view, preview, canOpen, kind));
-            image.setOnClickListener(canOpen ? view -> MediaViewerActivity.open(activity, preview) : null);
+            actions.setOnClickListener(view -> menu(view, preview, canOpen, kind, sequence));
+            image.setOnClickListener(canOpen ? view -> MediaViewerActivity.open(activity, preview, sequence) : null);
             image.setContentDescription(canOpen ? (kind == MediaViewerActivity.VIDEO ? "Open saved video" : "Open saved photo") : null);
             image.setImportantForAccessibility(canOpen ? IMPORTANT_FOR_ACCESSIBILITY_YES : IMPORTANT_FOR_ACCESSIBILITY_NO);
             state.setVisibility(path != null || mime != null ? VISIBLE : GONE);
@@ -258,7 +264,8 @@ final class AttachmentCards {
             });
         }
 
-        private void menu(View anchor, MessageStore.Preview preview, boolean canOpen, int kind) {
+        private void menu(View anchor, MessageStore.Preview preview, boolean canOpen, int kind,
+                          MediaSequence sequence) {
             PopupMenu popup = new PopupMenu(activity, anchor);
             if (!preview.body.isEmpty()) {
                 popup.getMenu().add("Copy saved preview").setOnMenuItemClickListener(item -> {
@@ -268,7 +275,7 @@ final class AttachmentCards {
             }
             if (canOpen) popup.getMenu().add(kind == MediaViewerActivity.VIDEO ? "Open video" : "View photo")
                     .setOnMenuItemClickListener(item -> {
-                        MediaViewerActivity.open(activity, preview);
+                        MediaViewerActivity.open(activity, preview, sequence);
                         return true;
                     });
             if (preview.mediaPath != null) popup.getMenu().add("Save media").setOnMenuItemClickListener(item -> {

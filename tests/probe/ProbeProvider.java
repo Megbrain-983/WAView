@@ -23,6 +23,10 @@ public final class ProbeProvider extends ContentProvider {
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode)
             throws FileNotFoundException {
         String fixture = uri.getLastPathSegment();
+        if ("swipe-export.bin".equals(fixture)) {
+            return ParcelFileDescriptor.open(new File(getContext().getCacheDir(), fixture),
+                    ParcelFileDescriptor.parseMode(mode));
+        }
         if ("import.zip".equals(fixture)) {
             return ParcelFileDescriptor.open(new File(getContext().getCacheDir(), fixture),
                     ParcelFileDescriptor.MODE_READ_ONLY);

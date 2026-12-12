@@ -23,6 +23,10 @@ final class ZoomableImageView extends ImageView {
     private float panY;
     private boolean multiTouch;
 
+    boolean isAtFit() {
+        return zoom == MIN_ZOOM;
+    }
+
     ZoomableImageView(Context context, Bitmap bitmap) {
         super(context);
         setScaleType(ScaleType.MATRIX);

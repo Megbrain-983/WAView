@@ -300,9 +300,13 @@ final class MessageStore extends SQLiteOpenHelper {
     }
 
     static String historySql(boolean searching, boolean paging) {
+        return historyRows(searching) + olderThan(paging) + NEWEST_FIRST + " LIMIT ?";
+    }
+
+    private static String historyRows(boolean searching) {
         return "SELECT " + FIELDS + " FROM previews WHERE " + CHAT_ROWS
                 + " AND source=? AND package_name=? AND " + CONVERSATION_KEY + "=? AND " + FALLBACK_CHAT + "=?"
-                + (searching ? " AND " + MATCH : "") + olderThan(paging) + NEWEST_FIRST + " LIMIT ?";
+                + (searching ? " AND " + MATCH : "");
     }
 
     enum AttachmentType { ALL, PHOTO, VIDEO, OTHER }
@@ -329,6 +333,10 @@ final class MessageStore extends SQLiteOpenHelper {
     }
 
     static String attachmentsSql(AttachmentType type, boolean paging) {
+        return attachmentRows(type) + olderThan(paging) + NEWEST_FIRST;
+    }
+
+    private static String attachmentRows(AttachmentType type) {
         String condition;
         switch (type) {
             case PHOTO: condition = " AND media_mime LIKE 'image/%'"; break;
@@ -340,7 +348,46 @@ final class MessageStore extends SQLiteOpenHelper {
             default: condition = "";
         }
         return "SELECT " + FIELDS + " FROM previews WHERE " + MEDIA_ROWS
-                + condition + olderThan(paging) + NEWEST_FIRST;
+                + condition;
+    }
+
+    Preview neighboringMedia(MediaSequence sequence, PageKey current, boolean next) {
+        String sql;
+        String[] filters;
+        if (sequence.type != null) {
+            if (sequence.availability == Availability.UNAVAILABLE || sequence.type == AttachmentType.OTHER) {
+                return null;
+            }
+            sql = attachmentRows(sequence.type);
+            filters = new String[0];
+        } else {
+            boolean searching = !sequence.search.isEmpty();
+            sql = historyRows(searching);
+            filters = searching
+                    ? new String[]{sequence.source, sequence.app, sequence.key, sequence.fallback,
+                            sequence.search, sequence.search, sequence.search}
+                    : new String[]{sequence.source, sequence.app, sequence.key, sequence.fallback};
+        }
+        sql += " AND media_path IS NOT NULL AND (media_mime GLOB 'image/*' OR media_mime GLOB 'video/*')";
+        sql += next ? olderThan(true) + NEWEST_FIRST : " AND (message_time,id)>(?,?) ORDER BY message_time,id";
+        sql += " LIMIT ?";
+        int batchSize = 32;
+        while (!Thread.currentThread().isInterrupted()) {
+            List<Preview> batch = queryPreviews(sql, pageArguments(current, batchSize, filters));
+            for (Preview row : batch) {
+                if (row.mediaState != MediaFiles.State.SAVED) continue;
+                try {
+                    if (MediaViewerActivity.localAttachment(mediaDir.getParentFile(), row.mediaPath) != null) {
+                        return row;
+                    }
+                } catch (IOException ignored) {
+                    // Ignore an attachment that could not be resolved.
+                }
+            }
+            if (batch.size() < batchSize) return null;
+            current = batch.get(batch.size() - 1).pageKey;
+        }
+        return null;
     }
 
     static String setupTextSql() {

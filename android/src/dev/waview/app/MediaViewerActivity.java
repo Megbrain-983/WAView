@@ -39,22 +39,35 @@ public final class MediaViewerActivity extends Activity {
 
     private CalmUi ui;
     private FrameLayout stage;
-    private TextView message, clock;
-    private Button save, play;
+    private TextView title, message, clock;
+    private Button save, play, previousButton, nextButton;
     private SeekBar seek;
     private LinearLayout controls;
     private VideoView video;
+    private ZoomableImageView photo;
     private Future<?> load;
-    private String path, mime;
+    private MediaSequence sequence;
+    private MessageStore.PageKey currentKey;
+    private MessageStore.Preview previous, next;
+    private String attachmentPath, path, mime, pendingSave;
     private long timestamp;
-    private int position;
+    private int position, generation;
     private boolean prepared, dragging, resumed;
 
-    static void open(MainActivity activity, MessageStore.Preview preview) {
-        activity.startActivity(new Intent(activity, MediaViewerActivity.class)
+    static Intent intent(android.content.Context context, MessageStore.Preview preview, MediaSequence sequence) {
+        Intent intent = new Intent(context, MediaViewerActivity.class)
                 .putExtra("attachment_path", preview.mediaPath)
                 .putExtra("attachment_mime", preview.mediaMime)
-                .putExtra("attachment_time", preview.messageTime));
+                .putExtra("attachment_time", preview.messageTime);
+        if (sequence != null && preview.pageKey != null) {
+            intent.putExtra("sequence", sequence.bundle());
+            intent.putExtra("attachment_id", preview.pageKey.id);
+        }
+        return intent;
+    }
+
+    static void open(MainActivity activity, MessageStore.Preview preview, MediaSequence sequence) {
+        activity.startActivity(intent(activity, preview, sequence));
     }
 
     static int kind(String mime) {
@@ -67,12 +80,20 @@ public final class MediaViewerActivity extends Activity {
     protected void onCreate(Bundle state) {
         AppAppearance.selected(this).apply(this);
         super.onCreate(state);
-        mime = getIntent().getStringExtra("attachment_mime");
-        timestamp = getIntent().getLongExtra("attachment_time", 0);
+        Bundle item = state == null ? getIntent().getExtras() : state;
+        if (item == null) item = Bundle.EMPTY;
+        sequence = MediaSequence.from(getIntent().getBundleExtra("sequence"));
+        attachmentPath = item.getString("attachment_path");
+        mime = item.getString("attachment_mime");
+        timestamp = item.getLong("attachment_time");
+        if (item.containsKey("attachment_id")) {
+            currentKey = new MessageStore.PageKey(timestamp, item.getLong("attachment_id"));
+        }
+        pendingSave = item.getString("pending_save");
         position = state == null ? 0 : state.getInt("position");
         ui = new CalmUi(this);
         buildView();
-        load = LOADER.submit(() -> loadMedia(getIntent().getStringExtra("attachment_path")));
+        startItemLoad(0);
     }
 
     private void buildView() {
@@ -93,13 +114,13 @@ public final class MediaViewerActivity extends Activity {
         View back = ui.iconButton("Back", "Back");
         back.setOnClickListener(view -> finish());
         bar.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
-        TextView title = ui.heading(kind(mime) == VIDEO ? "Saved video"
-                : kind(mime) == PHOTO ? "Saved photo" : "Saved attachment", CalmUi.TITLE);
+        title = ui.heading("", CalmUi.TITLE);
+        title.setAccessibilityHeading(true);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(bar);
         root.addView(ui.divider());
 
-        stage = new FrameLayout(this);
+        stage = new MediaSwipeStage(this, ui.dp(64), this::canSwipe, this::move);
         stage.setBackgroundColor(ui.palette.conversation);
         message = ui.text("Opening saved media…", 15, ui.palette.text);
         message.setGravity(Gravity.CENTER);
@@ -115,6 +136,20 @@ public final class MediaViewerActivity extends Activity {
         root.addView(ui.divider());
         LinearLayout actions = ui.column();
         ui.pad(actions, 12, 6, 12, 6);
+        if (sequence != null && currentKey != null) {
+            LinearLayout navigation = ui.row();
+            previousButton = ui.button("Previous", ui.palette.tint);
+            nextButton = ui.button("Next", ui.palette.tint);
+            previousButton.setContentDescription("Previous media");
+            nextButton.setContentDescription("Next media");
+            previousButton.setOnClickListener(view -> move(-1));
+            nextButton.setOnClickListener(view -> move(1));
+            navigation.addView(previousButton, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout.LayoutParams nextLayout = new LinearLayout.LayoutParams(0, -2, 1);
+            nextLayout.setMarginStart(ui.dp(8));
+            navigation.addView(nextButton, nextLayout);
+            actions.addView(navigation);
+        }
         save = ui.button("Save media", ui.palette.tint);
         save.setEnabled(false);
         save.setOnClickListener(view -> chooseDestination());
@@ -122,6 +157,64 @@ public final class MediaViewerActivity extends Activity {
         root.addView(actions);
         setContentView(root);
         root.post(() -> ui.palette.applySystemBars(root));
+    }
+
+    private boolean canSwipe() {
+        return (previous != null || next != null) && (photo == null || photo.isAtFit());
+    }
+
+    private void move(int direction) {
+        MessageStore.Preview target = direction > 0 ? next : previous;
+        if (target == null || pendingSave != null) return;
+        attachmentPath = target.mediaPath;
+        mime = target.mediaMime;
+        timestamp = target.messageTime;
+        currentKey = target.pageKey;
+        position = 0;
+        startItemLoad(direction);
+    }
+
+    private void startItemLoad(int direction) {
+        int token = ++generation;
+        if (load != null) load.cancel(true);
+        stopVideo();
+        if (photo != null) {
+            stage.removeView(photo);
+            photo = null;
+        }
+        path = null;
+        save.setEnabled(false);
+        updateNeighbors(null, null);
+        title.setText(kind(mime) == VIDEO ? "Saved video" : kind(mime) == PHOTO ? "Saved photo" : "Saved attachment");
+        message.setText("Opening saved media…");
+        message.setVisibility(View.VISIBLE);
+        stage.animate().cancel();
+        stage.setTranslationX(direction * ui.dp(24));
+        if (direction != 0) stage.animate().translationX(0).setDuration(140).start();
+
+        String selectedPath = attachmentPath, selectedMime = mime;
+        MessageStore.PageKey selectedKey = currentKey;
+        load = LOADER.submit(() -> {
+            loadMedia(selectedPath, selectedMime, token);
+            if (sequence == null || selectedKey == null || Thread.currentThread().isInterrupted()) return;
+            try {
+                MessageStore store = MessageStore.get(this);
+                MessageStore.Preview before = store.neighboringMedia(sequence, selectedKey, false);
+                MessageStore.Preview after = store.neighboringMedia(sequence, selectedKey, true);
+                deliver(token, () -> updateNeighbors(before, after));
+            } catch (RuntimeException failure) {
+                deliver(token, () -> Toast.makeText(this, "Unable to browse nearby media", Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void updateNeighbors(MessageStore.Preview before, MessageStore.Preview after) {
+        previous = before;
+        next = after;
+        if (previousButton != null) {
+            previousButton.setEnabled(before != null);
+            nextButton.setEnabled(after != null);
+        }
     }
 
     static File localAttachment(File store, String name) throws IOException {
@@ -136,7 +229,7 @@ public final class MediaViewerActivity extends Activity {
                 Math.max(1, Math.round(height * (IMAGE_LIMIT / (float) largest)))};
     }
 
-    private void loadMedia(String attachmentPath) {
+    private void loadMedia(String attachmentPath, String mime, int token) {
         File file;
         try {
             file = MediaFiles.ownedAttachment(getFilesDir(), attachmentPath);
@@ -145,12 +238,12 @@ public final class MediaViewerActivity extends Activity {
         }
         MediaFiles.State state = MediaFiles.state(file == null ? null : file.getPath(), mime);
         if (state != MediaFiles.State.SAVED) {
-            deliver(() -> message.setText(MediaFiles.unavailableLabel(state)));
+            deliver(token, () -> message.setText(MediaFiles.unavailableLabel(state)));
             return;
         }
         String loadedPath = file.getAbsolutePath();
         if (kind(mime) == VIDEO) {
-            deliver(() -> {
+            deliver(token, () -> {
                 path = loadedPath;
                 save.setEnabled(true);
                 openVideo();
@@ -169,19 +262,19 @@ public final class MediaViewerActivity extends Activity {
             } catch (IOException | RuntimeException failure) {}
             android.graphics.Bitmap result = bitmap;
             String errorText = problem;
-            deliver(() -> {
+            deliver(token, () -> {
                 path = loadedPath;
                 save.setEnabled(true);
                 if (result == null) {
                     message.setText(errorText);
                     return;
                 }
-                ZoomableImageView photo = new ZoomableImageView(this, result);
+                photo = new ZoomableImageView(this, result);
                 stage.addView(photo, 0, new FrameLayout.LayoutParams(-1, -1));
                 message.setVisibility(View.GONE);
             });
         } else {
-            deliver(() -> {
+            deliver(token, () -> {
                 path = loadedPath;
                 save.setEnabled(true);
                 message.setText("This attachment type has no built-in viewer. You can still save it.");
@@ -209,9 +302,9 @@ public final class MediaViewerActivity extends Activity {
         return "This video could not be played. You can still save the stored file.";
     }
 
-    private void deliver(Runnable action) {
+    private void deliver(int token, Runnable action) {
         runOnUiThread(() -> {
-            if (!isDestroyed() && !isFinishing()) action.run();
+            if (token == generation && !isDestroyed() && !isFinishing()) action.run();
         });
     }
 
@@ -327,11 +420,30 @@ public final class MediaViewerActivity extends Activity {
         if (play != null) play.setText("Play");
     }
 
+    private void stopVideo() {
+        main.removeCallbacks(progress);
+        prepared = false;
+        dragging = false;
+        if (video != null) {
+            video.setOnPreparedListener(null);
+            video.setOnCompletionListener(null);
+            video.setOnErrorListener(null);
+            video.stopPlayback();
+            stage.removeView(video);
+            video = null;
+        }
+        controls.removeAllViews();
+        controls.setVisibility(View.GONE);
+        play = null;
+    }
+
     private void chooseDestination() {
-        if (path == null) return;
+        if (path == null || pendingSave != null) return;
+        pendingSave = path;
         try {
             startActivityForResult(MediaExport.destination(mime, timestamp), SAVE);
         } catch (ActivityNotFoundException | SecurityException failure) {
+            pendingSave = null;
             Toast.makeText(this, "No file picker is available", Toast.LENGTH_SHORT).show();
         }
     }
@@ -339,13 +451,12 @@ public final class MediaViewerActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == SAVE && result == RESULT_OK && data != null && data.getData() != null) {
-            // The picker may return before the background loader runs after activity recreation.
-            String source = path == null ? getIntent().getStringExtra("attachment_path") : path;
-            if (source != null) {
-                Uri destination = data.getData();
-                MediaExport.save(this, source, destination);
-            }
+        if (request != SAVE) return;
+        String source = pendingSave;
+        pendingSave = null;
+        if (source != null && result == RESULT_OK && data != null && data.getData() != null) {
+            Uri destination = data.getData();
+            MediaExport.save(this, source, destination);
         }
     }
 
@@ -363,12 +474,17 @@ public final class MediaViewerActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt("position", prepared && video.isPlaying() ? video.getCurrentPosition() : position);
+        state.putString("attachment_path", attachmentPath);
+        state.putString("attachment_mime", mime);
+        state.putLong("attachment_time", timestamp);
+        if (currentKey != null) state.putLong("attachment_id", currentKey.id);
+        state.putString("pending_save", pendingSave);
     }
 
     @Override protected void onDestroy() {
-        main.removeCallbacks(progress);
+        generation++;
         if (load != null) load.cancel(true);
-        if (video != null) video.stopPlayback();
+        stopVideo();
         super.onDestroy();
     }
 }
