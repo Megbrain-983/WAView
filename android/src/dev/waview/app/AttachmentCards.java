@@ -32,6 +32,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 final class AttachmentCards {
     private static final ThreadPoolExecutor DECODER = new ThreadPoolExecutor(2, 2, 0,
@@ -39,31 +40,21 @@ final class AttachmentCards {
     private final MainActivity activity;
     private final CalmUi ui;
     private int cacheEpoch;
-    private Adapter activeAdapter;
+    private final Consumer<Runnable> whenTabsIdle;
     private final LruCache<String, Bitmap> thumbnails = new LruCache<String, Bitmap>(8 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap bitmap) {
             return bitmap.getAllocationByteCount();
         }
     };
 
-    AttachmentCards(MainActivity activity, CalmUi ui) {
+    AttachmentCards(MainActivity activity, CalmUi ui, Consumer<Runnable> whenTabsIdle) {
         this.activity = activity;
         this.ui = ui;
+        this.whenTabsIdle = whenTabsIdle;
     }
 
-    BaseAdapter adapter(boolean mediaScreen) {
-        activeAdapter = new Adapter(mediaScreen);
-        return activeAdapter;
-    }
-
-    void replace(List<MessageStore.Preview> rows) {
-        replace(rows, null);
-    }
-
-    void replace(List<MessageStore.Preview> rows, MediaSequence sequence) {
-        activeAdapter.rows = rows;
-        activeAdapter.sequence = sequence;
-        activeAdapter.notifyDataSetChanged();
+    Adapter adapter(boolean mediaScreen) {
+        return new Adapter(mediaScreen);
     }
 
     void clearCache() {
@@ -71,13 +62,19 @@ final class AttachmentCards {
         thumbnails.evictAll();
     }
 
-    private final class Adapter extends BaseAdapter {
+    final class Adapter extends BaseAdapter {
         final boolean mediaScreen;
         List<MessageStore.Preview> rows = Collections.emptyList();
         MediaSequence sequence;
 
         Adapter(boolean mediaScreen) {
             this.mediaScreen = mediaScreen;
+        }
+
+        void replace(List<MessageStore.Preview> rows, MediaSequence sequence) {
+            this.rows = rows;
+            this.sequence = sequence;
+            notifyDataSetChanged();
         }
 
         @Override public int getCount() { return mediaScreen ? (rows.size() + 1) / 2 : rows.size(); }
@@ -254,13 +251,13 @@ final class AttachmentCards {
             }
             task = DECODER.submit(() -> {
                 Bitmap bitmap = kind == MediaViewerActivity.VIDEO ? videoThumbnail(path) : decode(path);
-                activity.runOnUiThread(() -> {
+                activity.runOnUiThread(() -> whenTabsIdle.accept(() -> {
                     if (binding != token || cacheEpoch != epoch || activity.isDestroyed()) return;
                     task = null;
                     if (bitmap != null) thumbnails.put(path, bitmap);
                     if (bitmap != null) show(bitmap);
                     else if (kind == MediaViewerActivity.PHOTO) state.setText("Photo preview unavailable · open for details");
-                });
+                }));
             });
         }
 

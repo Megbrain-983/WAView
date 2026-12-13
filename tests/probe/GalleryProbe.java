@@ -259,13 +259,14 @@ final class GalleryProbe {
     private static void verifyScreens(Instrumentation instrumentation, UiAutomation automation,
                                       Activity activity, AppAppearance theme) {
         press(automation, "Chats");
-        await(() -> find(automation, "1 matching conversation") != null, "Chats in " + theme.label);
+        await(() -> find(automation, "WAView") != null && find(automation, "1 matching conversation") != null,
+                "Chats in " + theme.label);
         instrumentation.runOnMainSync(() -> {
             ListView chats = findView(activity.getWindow().getDecorView(), ListView.class);
-            chats.performItemClick(null, 1, chats.getAdapter().getItemId(1));
+            require(chats.performItemClick(null, 1, chats.getAdapter().getItemId(1)), "Open matching conversation");
         });
-        await(() -> find(automation, "Saved history") != null && find(automation, "Gallery clip 222") != null,
-                "Conversation in " + theme.label);
+        await(() -> find(automation, "Saved history") != null, "Saved history in " + theme.label);
+        await(() -> find(automation, "Gallery clip 222") != null, "Matching history row in " + theme.label);
         instrumentation.runOnMainSync(() -> {
             ListView conversation = findView(activity.getWindow().getDecorView(), ListView.class);
             int expected = theme == AppAppearance.LIGHT ? 0xfffffbef
@@ -325,7 +326,9 @@ final class GalleryProbe {
     }
 
     static <T extends View> T findView(View view, Class<T> type) {
+        if (view.getVisibility() != View.VISIBLE) return null;
         if (type.isInstance(view)) return type.cast(view);
+        if (view instanceof TabSwipeLayout) return findView(((TabSwipeLayout) view).selectedPage(), type);
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
@@ -347,10 +350,16 @@ final class GalleryProbe {
     }
 
     static void press(UiAutomation automation, String label) {
-        await(() -> find(automation, label) != null, "Missing control " + label);
-        AccessibilityNodeInfo node = find(automation, label);
-        while (node != null && !node.isClickable()) node = node.getParent();
-        require(node != null && node.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Click " + label);
+        boolean[] clicked = {false};
+        await(() -> {
+            if (clicked[0]) return true;
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            AccessibilityNodeInfo node = findNode(root, label, false, true);
+            if (node == null) node = findNode(root, label, false);
+            while (node != null && !node.isClickable()) node = node.getParent();
+            clicked[0] = node != null && node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            return clicked[0];
+        }, "Click " + label);
     }
 
     static void pressDialog(UiAutomation automation, String label) {

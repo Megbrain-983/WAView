@@ -86,7 +86,7 @@ public final class MediaProbe extends Instrumentation {
                     + "archive row repair, and background-status filtering.\n");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
-            result.putString("stream", "Media probe failed: " + failure + "\n");
+            result.putString("stream", "Media probe failed: " + android.util.Log.getStackTraceString(failure) + "\n");
             finish(Activity.RESULT_CANCELED, result);
         }
     }

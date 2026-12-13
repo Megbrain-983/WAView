@@ -9,10 +9,8 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.Layout;
 import android.view.Gravity;
@@ -94,17 +92,6 @@ final class CalmUi {
         inset.setLayoutParams(params);
     }
 
-    Drawable navigationTab(boolean selected) {
-        Drawable background = tap(palette.navigation, 4, false);
-        if (!selected) return background;
-        LayerDrawable indicator = new LayerDrawable(new Drawable[]{
-                background, new ColorDrawable(palette.accent)
-        });
-        indicator.setLayerSize(1, dp(28), dp(2));
-        indicator.setLayerGravity(1, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        return indicator;
-    }
-
     View divider() {
         View line = new View(context);
         line.setBackgroundColor(palette.divider);
@@ -171,7 +158,18 @@ final class CalmUi {
     }
 
     Drawable glyph(String name, int color, int size) {
+        return glyph(name, ColorStateList.valueOf(color), size);
+    }
+
+    Drawable glyph(String name, ColorStateList colors, int size) {
         return new Drawable() {
+            @Override public boolean isStateful() { return colors.isStateful(); }
+            @Override protected boolean onStateChange(int[] state) {
+                if (!colors.isStateful()) return false;
+                invalidateSelf();
+                return true;
+            }
+
             final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override public int getIntrinsicWidth() { return dp(size); }
             @Override public int getIntrinsicHeight() { return dp(size); }
@@ -187,7 +185,7 @@ final class CalmUi {
                     canvas.translate(24, 0);
                     canvas.scale(-1, 1);
                 }
-                paint.setColor(color);
+                paint.setColor(colors.getColorForState(getState(), colors.getDefaultColor()));
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(1.8f);
                 paint.setStrokeCap(Paint.Cap.ROUND);
