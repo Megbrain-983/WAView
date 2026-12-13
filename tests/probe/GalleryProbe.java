@@ -218,6 +218,13 @@ final class GalleryProbe {
             ViewGroup content = activity.findViewById(android.R.id.content);
             ColorDrawable background = (ColorDrawable) content.getChildAt(0).getBackground();
             require(background.getColor() == theme.background, "Incorrect " + theme.label + " surface");
+            ViewGroup root = (ViewGroup) content.getChildAt(0);
+            int expectedHeader = theme == AppAppearance.LIGHT ? 0xfffff1cb
+                    : theme == AppAppearance.DARK ? 0xff2b2519 : 0xff241e14;
+            for (int index : new int[]{0, 1}) {
+                ColorDrawable header = (ColorDrawable) root.getChildAt(index).getBackground();
+                require(header.getColor() == expectedHeader, "Incorrect " + theme.label + " header");
+            }
             TypedValue accent = new TypedValue();
             require(activity.getTheme().resolveAttribute(android.R.attr.colorAccent, accent, true)
                     && accent.data == (theme == AppAppearance.LIGHT ? 0xff008069 : 0xff00a884), "Incorrect native " + theme.label + " accent");
@@ -261,8 +268,8 @@ final class GalleryProbe {
                 "Conversation in " + theme.label);
         instrumentation.runOnMainSync(() -> {
             ListView conversation = findView(activity.getWindow().getDecorView(), ListView.class);
-            int expected = theme == AppAppearance.LIGHT ? 0xffefeae2
-                    : theme == AppAppearance.DARK ? 0xff0b141a : 0xff000000;
+            int expected = theme == AppAppearance.LIGHT ? 0xfffffbef
+                    : theme == AppAppearance.DARK ? 0xff1c1a15 : 0xff000000;
             require(((ColorDrawable) conversation.getBackground()).getColor() == expected,
                     "Incorrect conversation surface");
         });

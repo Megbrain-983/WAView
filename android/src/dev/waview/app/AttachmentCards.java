@@ -141,7 +141,6 @@ final class AttachmentCards {
             separator = ui.medium("", CalmUi.META, ui.palette.muted);
             separator.setGravity(Gravity.CENTER);
             separator.setAccessibilityHeading(true);
-            separator.setBackground(ui.shape(ui.palette.tint, 14, false));
             ui.pad(separator, 12, 5, 12, 5);
             LayoutParams dateLabel = new LayoutParams(-2, -2);
             dateLabel.gravity = Gravity.CENTER_HORIZONTAL;
@@ -149,14 +148,11 @@ final class AttachmentCards {
             addView(separator, dateLabel);
 
             LinearLayout content = ui.column();
-            ui.pad(content, 10, 6, 8, 8);
-            content.setBackground(ui.shape(ui.palette.surface, 14, mediaScreen));
-            LayoutParams bubble = new LayoutParams(-1, -2);
-            if (!mediaScreen) bubble.setMarginEnd(ui.dp(24));
-            addView(content, bubble);
+            ui.pad(content, 0, 4, 0, 8);
+            addView(content, new LayoutParams(-1, -2));
             image = new ImageView(activity);
             image.setScaleType(mediaScreen ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
-            image.setBackground(ui.shape(ui.palette.tint, 10, false));
+            image.setBackground(ui.shape(ui.palette.tint, 6, false));
             image.setClipToOutline(true);
             if (mediaScreen) content.addView(image, new LayoutParams(-1, ui.dp(108)));
 
@@ -197,6 +193,7 @@ final class AttachmentCards {
             stamp = ui.text("", CalmUi.META, ui.palette.muted);
             if (!mediaScreen) stamp.setGravity(Gravity.END);
             content.addView(stamp);
+            addView(ui.divider());
         }
 
         @Override protected void onDetachedFromWindow() {
@@ -243,7 +240,9 @@ final class AttachmentCards {
                     : CaptureService.mediaLabel(mime) + " saved");
             if (mediaScreen || (canOpen && kind == MediaViewerActivity.VIDEO)) {
                 image.setScaleType(ImageView.ScaleType.CENTER);
-                image.setImageDrawable(ui.glyph(kind == MediaViewerActivity.VIDEO ? "Video" : "Media", ui.palette.muted));
+                String icon = kind == MediaViewerActivity.VIDEO ? "Video"
+                        : kind == MediaViewerActivity.PHOTO ? "Media" : "File";
+                image.setImageDrawable(ui.glyph(icon, ui.palette.muted));
                 image.setVisibility(VISIBLE);
             }
             if (!canOpen) return;

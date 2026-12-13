@@ -82,51 +82,54 @@ final class SetupCheck {
         ScrollView view = new ScrollView(activity);
         screen = view;
         LinearLayout content = ui.column();
-        ui.pad(content, 16, 12, 16, 16);
+        ui.pad(content, CalmUi.GUTTER, 12, CalmUi.GUTTER, 16);
         view.addView(content);
 
-        LinearLayout capture = card(content, "Notification capture");
+        LinearLayout capture = card(content, "Notification capture", "Bell");
         captureStatus = detail(capture, "Checking notification access…");
-        enableAccess = button(capture, "Enable access", activity::notificationAccess);
+        enableAccess = button(capture, "Enable access", "Bell", activity::notificationAccess);
 
-        LinearLayout archive = card(content, "Media archive");
+        LinearLayout archive = card(content, "Media archive", "Folder");
         archiveStatus = detail(archive, "Checking archive setup…");
         archiveDetail = detail(archive, "");
         archiveDetail.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        chooseFolder = button(archive, "Choose folder", activity::chooseArchiveFolder);
-        checkArchive = button(archive, "Check now", this::runArchiveCheck);
+        chooseFolder = button(archive, "Choose folder", "Folder", activity::chooseArchiveFolder);
+        checkArchive = button(archive, "Check now", "Check", this::runArchiveCheck);
         checkArchive.setEnabled(false);
 
-        LinearLayout text = card(content, "Test a message");
+        LinearLayout text = card(content, "Test a message", "Chats");
         textResult = detail(text, "");
         textResult.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         marker = ui.heading("", 15);
         ui.pad(marker, 0, 6, 0, 2);
         marker.setTextIsSelectable(true);
         text.addView(marker);
-        copy = button(text, "Copy test phrase", this::copyPhrase);
-        startText = button(text, "Start text test", this::startTextTest);
+        copy = button(text, "Copy test phrase", "Copy", this::copyPhrase);
+        startText = button(text, "Start text test", "Play", this::startTextTest);
         startText.setEnabled(false);
 
-        LinearLayout photos = card(content, "Test an archived photo");
+        LinearLayout photos = card(content, "Test an archived photo", "Media");
         photoResult = detail(photos, "");
         photoResult.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        startPhoto = button(photos, "Start photo test", this::startPhotoTest);
+        startPhoto = button(photos, "Start photo test", "Play", this::startPhotoTest);
         startPhoto.setEnabled(false);
         candidates = ui.column();
         photos.addView(candidates);
-        review = button(photos, "Open Media", openMedia);
+        review = button(photos, "Open Media", "Media", openMedia);
         displayedKeys = Collections.emptyList();
         renderTests(false, Collections.emptyList());
         view.post(() -> view.scrollTo(0, scrollY));
         return view;
     }
 
-    private LinearLayout card(LinearLayout container, String title) {
+    private LinearLayout card(LinearLayout container, String title, String icon) {
         LinearLayout card = ui.column();
-        card.setBackground(ui.shape(ui.palette.surface, 16, true));
-        ui.pad(card, 14, 12, 14, 12);
-        card.addView(ui.heading(title, 17));
+        TextView heading = ui.heading(title, 16);
+        heading.setBackgroundColor(ui.palette.field);
+        ui.pad(heading, 8, 8, 8, 8);
+        heading.setCompoundDrawablePadding(ui.dp(8));
+        heading.setCompoundDrawablesRelativeWithIntrinsicBounds(ui.glyph(icon, ui.palette.accent, 20), null, null, null);
+        card.addView(heading);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = ui.dp(10);
         container.addView(card, params);
@@ -140,8 +143,11 @@ final class SetupCheck {
         return text;
     }
 
-    private Button button(LinearLayout card, String label, Runnable action) {
+    private Button button(LinearLayout card, String label, String icon, Runnable action) {
         Button button = ui.button(label, ui.palette.tint);
+        button.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
+        button.setCompoundDrawablePadding(ui.dp(8));
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(ui.glyph(icon, ui.palette.accent, 20), null, null, null);
         button.setOnClickListener(v -> action.run());
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = ui.dp(5);
@@ -308,7 +314,7 @@ final class SetupCheck {
         displayedKeys = keys;
         candidates.removeAllViews();
         for (MessageStore.Preview file : files) {
-            button(candidates, file.body + "\n" + Dashboard.date(file.capturedAt), () -> confirm(file));
+            button(candidates, file.body + "\n" + Dashboard.date(file.capturedAt), "Media", () -> confirm(file));
         }
     }
 

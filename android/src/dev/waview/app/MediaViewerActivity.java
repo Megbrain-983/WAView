@@ -107,18 +107,22 @@ public final class MediaViewerActivity extends Activity {
         getWindow().setNavigationBarContrastEnforced(false);
         LinearLayout root = ui.column();
         root.setBackgroundColor(ui.palette.background);
+        View statusInset = ui.headerInset(root);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            view.setPadding(safe.left, 0, safe.right, safe.bottom);
+            ui.setInsetHeight(statusInset, safe.top);
             return insets;
         });
 
         LinearLayout bar = ui.row();
-        ui.pad(bar, 6, 2, 12, 2);
+        bar.setBackgroundColor(ui.palette.header);
+        bar.setMinimumHeight(ui.dp(64));
+        ui.pad(bar, 8, 4, CalmUi.GUTTER, 4);
         View back = ui.iconButton("Back", "Back");
         back.setOnClickListener(view -> finish());
         bar.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
-        title = ui.heading("", CalmUi.TITLE);
+        title = ui.heading("", 24);
         title.setAccessibilityHeading(true);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(bar);
@@ -156,6 +160,9 @@ public final class MediaViewerActivity extends Activity {
             actions.addView(navigation);
         }
         save = ui.button("Save media", ui.palette.tint);
+        save.setCompoundDrawablePadding(ui.dp(8));
+        save.setCompoundDrawablesRelativeWithIntrinsicBounds(ui.glyph("Import", ui.palette.accent, 20), null, null, null);
+        ui.centerButtonIconAndText(save);
         save.setEnabled(false);
         save.setOnClickListener(view -> chooseDestination());
         actions.addView(save, new LinearLayout.LayoutParams(-1, -2));

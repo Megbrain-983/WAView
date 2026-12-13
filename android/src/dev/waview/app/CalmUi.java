@@ -3,23 +3,29 @@ package dev.waview.app;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.text.Layout;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class CalmUi {
-    static final int TITLE = 22;
+    static final int TITLE = 28;
+    static final int GUTTER = 20;
     static final int BODY = 16;
     static final int META = 13;
     static final int TARGET = 48;
@@ -46,7 +52,7 @@ final class CalmUi {
 
     TextView heading(String value, int size) {
         TextView view = text(value, size, palette.text);
-        view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         view.setAccessibilityHeading(true);
         return view;
     }
@@ -71,6 +77,32 @@ final class CalmUi {
 
     void pad(View view, int left, int top, int right, int bottom) {
         view.setPaddingRelative(dp(left), dp(top), dp(right), dp(bottom));
+    }
+
+    View headerInset(LinearLayout root) {
+        View inset = new View(context);
+        inset.setBackgroundColor(palette.header);
+        inset.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        root.addView(inset, new LinearLayout.LayoutParams(-1, 0));
+        return inset;
+    }
+
+    void setInsetHeight(View inset, int height) {
+        ViewGroup.LayoutParams params = inset.getLayoutParams();
+        if (params.height == height) return;
+        params.height = height;
+        inset.setLayoutParams(params);
+    }
+
+    Drawable navigationTab(boolean selected) {
+        Drawable background = tap(palette.navigation, 4, false);
+        if (!selected) return background;
+        LayerDrawable indicator = new LayerDrawable(new Drawable[]{
+                background, new ColorDrawable(palette.accent)
+        });
+        indicator.setLayerSize(1, dp(28), dp(2));
+        indicator.setLayerGravity(1, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        return indicator;
     }
 
     View divider() {
@@ -104,28 +136,45 @@ final class CalmUi {
         button.setMinimumWidth(dp(TARGET));
         button.setMinHeight(dp(TARGET));
         button.setMinWidth(dp(TARGET));
-        button.setBackground(tap(surface, 14, false));
+        button.setBackground(tap(surface, 8, false));
         button.setStateListAnimator(null);
         pad(button, 10, 6, 10, 6);
         return button;
+    }
+
+    void centerButtonIconAndText(Button button) {
+        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        button.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            Drawable icon = button.getCompoundDrawablesRelative()[0];
+            if (icon == null) return;
+            int labelWidth = (int) Math.ceil(Layout.getDesiredWidth(button.getText(), button.getPaint()));
+            int contentWidth = icon.getBounds().width() + button.getCompoundDrawablePadding() + labelWidth;
+            int inset = Math.max(dp(8), (right - left - contentWidth) / 2);
+            if (inset != button.getPaddingStart()) {
+                button.setPaddingRelative(inset, button.getPaddingTop(), inset, button.getPaddingBottom());
+            }
+        });
     }
 
     ImageButton iconButton(String description, String icon) {
         ImageButton button = new ImageButton(context);
         button.setContentDescription(description);
         button.setImageDrawable(glyph(icon, palette.text));
-        if ("Back".equals(icon)) button.getDrawable().setAutoMirrored(true);
         button.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        button.setBackground(tap(palette.background, 14, false));
+        button.setBackground(tap(Color.TRANSPARENT, 8, false));
         pad(button, 0, 0, 0, 0);
         return button;
     }
 
     Drawable glyph(String name, int color) {
+        return glyph(name, color, ICON);
+    }
+
+    Drawable glyph(String name, int color, int size) {
         return new Drawable() {
             final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            @Override public int getIntrinsicWidth() { return dp(ICON); }
-            @Override public int getIntrinsicHeight() { return dp(ICON); }
+            @Override public int getIntrinsicWidth() { return dp(size); }
+            @Override public int getIntrinsicHeight() { return dp(size); }
             @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
             @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
             @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
@@ -134,6 +183,10 @@ final class CalmUi {
                 int saved = canvas.save();
                 canvas.translate(getBounds().left, getBounds().top);
                 canvas.scale(getBounds().width() / 24f, getBounds().height() / 24f);
+                if (("Back".equals(name) || "Next".equals(name)) && getLayoutDirection() == View.LAYOUT_DIRECTION_RTL) {
+                    canvas.translate(24, 0);
+                    canvas.scale(-1, 1);
+                }
                 paint.setColor(color);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(1.8f);
@@ -141,43 +194,86 @@ final class CalmUi {
                 paint.setStrokeJoin(Paint.Join.ROUND);
                 switch (name) {
                     case "Chats":
-                    case "Chats selected":
-                        if (name.endsWith(" selected")) paint.setStyle(Paint.Style.FILL);
-                        canvas.drawRoundRect(3, 4, 21, 17, 4, 4, paint);
-                        path(canvas, 6, 16, 6, 21, 12, 16);
-                        if (name.endsWith(" selected")) paint.setColor(palette.selection);
-                        paint.setStyle(Paint.Style.STROKE);
+                        path(canvas, 3, 5, 21, 5, 21, 17, 10, 17, 5, 21, 5, 17, 3, 17, 3, 5);
                         path(canvas, 8, 9, 16, 9);
                         path(canvas, 8, 12, 14, 12);
                         break;
                     case "Media":
-                    case "Media selected":
-                        if (name.endsWith(" selected")) paint.setStyle(Paint.Style.FILL);
                         canvas.drawRoundRect(3, 4, 21, 20, 3, 3, paint);
-                        if (name.endsWith(" selected")) paint.setColor(palette.selection);
-                        paint.setStyle(Paint.Style.STROKE);
                         canvas.drawCircle(9, 9, 1.25f, paint);
                         path(canvas, 4, 17, 9, 13, 12, 15, 16, 11, 20, 15);
                         break;
                     case "Settings":
-                    case "Settings selected":
-                        path(canvas, 4, 6, 20, 6);
-                        path(canvas, 4, 12, 20, 12);
-                        path(canvas, 4, 18, 20, 18);
-                        if (name.endsWith(" selected")) paint.setStyle(Paint.Style.FILL);
-                        canvas.drawCircle(9, 6, 2.5f, paint);
-                        canvas.drawCircle(15, 12, 2.5f, paint);
-                        canvas.drawCircle(9, 18, 2.5f, paint);
+                        path(canvas, 4, 6, 7, 6);
+                        path(canvas, 11, 6, 20, 6);
+                        path(canvas, 4, 12, 13, 12);
+                        path(canvas, 17, 12, 20, 12);
+                        path(canvas, 4, 18, 7, 18);
+                        path(canvas, 11, 18, 20, 18);
+                        canvas.drawCircle(9, 6, 2, paint);
+                        canvas.drawCircle(15, 12, 2, paint);
+                        canvas.drawCircle(9, 18, 2, paint);
                         break;
                     case "Shield":
                         path(canvas, 12, 3, 20, 6, 19, 14, 16, 18, 12, 21, 8, 18, 5, 14, 4, 6, 12, 3);
                         path(canvas, 8, 12, 11, 15, 16, 10);
                         break;
-                    case "Transfer":
-                        path(canvas, 7, 4, 7, 18, 3, 14);
-                        path(canvas, 7, 18, 11, 14);
-                        path(canvas, 17, 20, 17, 6, 13, 10);
-                        path(canvas, 17, 6, 21, 10);
+                    case "Import":
+                    case "Export":
+                        path(canvas, 4, 15, 4, 20, 20, 20, 20, 15);
+                        if ("Import".equals(name)) path(canvas, 8, 10, 12, 14, 16, 10);
+                        else path(canvas, 8, 8, 12, 4, 16, 8);
+                        path(canvas, 12, 4, 12, 14);
+                        break;
+                    case "Theme":
+                        canvas.drawCircle(12, 12, 8, paint);
+                        canvas.drawLine(12, 4, 12, 20, paint);
+                        paint.setStyle(Paint.Style.FILL);
+                        canvas.drawArc(4, 4, 20, 20, 90, 180, true, paint);
+                        break;
+                    case "Bell":
+                        path(canvas, 4, 17, 6, 14, 6, 9, 8, 5, 12, 4, 16, 5, 18, 9, 18, 14, 20, 17, 4, 17);
+                        path(canvas, 10, 20, 14, 20);
+                        break;
+                    case "Folder":
+                        path(canvas, 3, 19, 3, 5, 10, 5, 12, 8, 21, 8, 21, 19, 3, 19);
+                        break;
+                    case "Check":
+                        canvas.drawCircle(12, 12, 8.5f, paint);
+                        path(canvas, 8, 12, 11, 15, 16, 9);
+                        break;
+                    case "Pause":
+                    case "Play":
+                        canvas.drawCircle(12, 12, 8.5f, paint);
+                        if ("Pause".equals(name)) {
+                            path(canvas, 10, 9, 10, 15);
+                            path(canvas, 14, 9, 14, 15);
+                        } else {
+                            path(canvas, 10, 8.5f, 15, 12, 10, 15.5f, 10, 8.5f);
+                        }
+                        break;
+                    case "Lock":
+                        canvas.drawRoundRect(5, 10, 19, 20, 2, 2, paint);
+                        canvas.drawArc(8, 4, 16, 13, 180, 180, false, paint);
+                        path(canvas, 8, 8, 8, 10);
+                        path(canvas, 16, 8, 16, 10);
+                        path(canvas, 12, 14, 12, 16);
+                        break;
+                    case "Clock":
+                        canvas.drawCircle(12, 12, 8.5f, paint);
+                        path(canvas, 12, 7, 12, 12, 15, 14);
+                        break;
+                    case "Refresh":
+                        canvas.drawArc(4, 4, 20, 20, 12, 303, false, paint);
+                        path(canvas, 20, 5, 20, 10, 15, 10);
+                        break;
+                    case "File":
+                        path(canvas, 6, 3, 14, 3, 19, 8, 19, 21, 6, 21, 6, 3);
+                        path(canvas, 14, 3, 14, 8, 19, 8);
+                        break;
+                    case "Copy":
+                        canvas.drawRoundRect(8, 8, 20, 21, 2, 2, paint);
+                        path(canvas, 4, 16, 4, 3, 15, 3);
                         break;
                     case "Storage":
                         canvas.drawRoundRect(3, 5, 21, 19, 3, 3, paint);
@@ -207,6 +303,9 @@ final class CalmUi {
                         break;
                     case "Next":
                         path(canvas, 9, 6, 15, 12, 9, 18);
+                        break;
+                    case "Down":
+                        path(canvas, 6, 9, 12, 15, 18, 9);
                         break;
                     default:
                         paint.setStyle(Paint.Style.FILL);

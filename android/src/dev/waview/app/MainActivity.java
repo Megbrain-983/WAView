@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
@@ -60,14 +61,17 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarContrastEnforced(false);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        LinearLayout root = new CalmUi(this).column();
+        CalmUi ui = new CalmUi(this);
+        LinearLayout root = ui.column();
+        View statusInset = ui.headerInset(root);
         root.setFocusableInTouchMode(true);
         root.setBackgroundColor(appearance.background);
         dashboard = new Dashboard(this, root, savedInstanceState);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             Insets ime = insets.getInsets(WindowInsets.Type.ime());
-            view.setPadding(safe.left, safe.top, safe.right, Math.max(safe.bottom, ime.bottom));
+            view.setPadding(safe.left, 0, safe.right, Math.max(safe.bottom, ime.bottom));
+            ui.setInsetHeight(statusInset, safe.top);
             dashboard.setImeVisible(insets.isVisible(WindowInsets.Type.ime()));
             return insets;
         });

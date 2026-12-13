@@ -29,7 +29,7 @@ final class MediaFilters {
         type = AttachmentType.values()[selection(state, "media_type", TYPES.length)];
         availability = Availability.values()[selection(state, "media_availability", AVAILABILITY.length)];
         view = ui.row();
-        ui.pad(view, 16, 8, 16, 4);
+        ui.pad(view, CalmUi.GUTTER, 8, CalmUi.GUTTER, 4);
         typeButton = addButton(ui);
         availabilityButton = addButton(ui);
         LinearLayout.LayoutParams right = (LinearLayout.LayoutParams) availabilityButton.getLayoutParams();
@@ -42,7 +42,10 @@ final class MediaFilters {
     }
 
     private Button addButton(CalmUi ui) {
-        Button button = ui.button("", ui.palette.tint);
+        Button button = ui.button("", ui.palette.field);
+        button.setCompoundDrawablePadding(ui.dp(4));
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null,
+                ui.glyph("Down", ui.palette.accent, 18), null);
         button.setMinimumWidth(0);
         button.setMinWidth(0);
         view.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
@@ -95,9 +98,9 @@ final class MediaFilters {
     private void updateLabels() {
         String typeLabel = TYPES[type.ordinal()];
         String availabilityLabel = AVAILABILITY[availability.ordinal()];
-        typeButton.setBackground(ui.tap(type == AttachmentType.ALL ? ui.palette.tint : ui.palette.selection, 24, false));
+        typeButton.setBackground(ui.tap(type == AttachmentType.ALL ? ui.palette.field : ui.palette.selection, 6, true));
         availabilityButton.setBackground(ui.tap(availability == Availability.ANY
-                ? ui.palette.tint : ui.palette.selection, 24, false));
+                ? ui.palette.field : ui.palette.selection, 6, true));
         typeButton.setText(typeLabel);
         typeButton.setContentDescription("Media type, " + typeLabel);
         availabilityButton.setText(availabilityLabel);
