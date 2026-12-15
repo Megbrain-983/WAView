@@ -101,3 +101,9 @@ published 0.3.8 APK downloaded from GitHub. The exact warning and installer
 app are pending for that device. A separate reinstall of the verified APK
 from Chrome Downloads on the Android 15 Moto G84 reproduced the Play Protect
 sensitive-data block before installation completed. [Play Protect appeal](PLAY_PROTECT.md)
+
+## WAView 0.3.9 candidate
+
+Host dashboard, media and backup checks passed. The Android probes compiled,
+and the local APK passed production signature verification. ADB found no
+devices for runtime tests. [Release readiness and manual checks](RELEASE_READINESS_0.3.9.md)

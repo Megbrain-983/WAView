@@ -1,0 +1,34 @@
+name: Android regression tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Verify Android SDK
+        run: |
+          source ./sdk-env.sh
+          if ! sdk_ready; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+      - name: Run host regression tests
+        run: |
+          bash tests/check-dashboard.sh
+          bash tests/check-media.sh
+      - name: Compile the device regression probes
+        run: |
+          source ./sdk-env.sh
+          javac -source 8 -target 8 -Xlint:-options -cp "$platform" -d "$RUNNER_TEMP/probe" \
+            android/src/dev/waview/app/*.java tests/probe/*.java

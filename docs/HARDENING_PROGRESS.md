@@ -8,4 +8,6 @@
   while queued on the capture/storage executor. Running SQL and query semantics
   are unchanged. ADB reported no device. Device benchmarks and runtime
   lifecycle checks remain open.
-- Phase 3 pending.
+- Phase 3 added main and pull request CI. Host checks and probe compilation
+  passed. The production-signed 0.3.9 candidate is built locally. See
+  [release readiness](RELEASE_READINESS_0.3.9.md) for the hold and device checks.
