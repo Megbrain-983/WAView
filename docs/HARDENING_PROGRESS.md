@@ -4,4 +4,8 @@
   Preserve corrupt database files so Android cannot replace them and trigger
   deletion of their attachments during orphan recovery. Added a device probe.
   Official Play Protect appeal evidence is in [PLAY_PROTECT.md](PLAY_PROTECT.md).
-- Phase 2 and Phase 3 pending. ADB currently reports no connected device.
+- Phase 2 skips home, history, media and settings reads that become stale
+  while queued on the capture/storage executor. Running SQL and query semantics
+  are unchanged. ADB reported no device. Device benchmarks and runtime
+  lifecycle checks remain open.
+- Phase 3 pending.

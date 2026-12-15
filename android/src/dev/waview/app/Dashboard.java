@@ -30,6 +30,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 
 final class Dashboard {
     private static final int HOME = 0, MEDIA = 1, SETTINGS = 2, HISTORY = 3, SETUP = 4;
@@ -41,7 +42,7 @@ final class Dashboard {
     private final TabSwipeLayout pager;
     private final View navIndicator;
     private final Feed[] feeds = new Feed[4];
-    private final int[] requests = new int[4];
+    private final AtomicIntegerArray requests = new AtomicIntegerArray(4);
     private final ArrayDeque<Runnable> afterSwipe = new ArrayDeque<>();
     private final Button[] tabs = new Button[3];
     private final View back, overflow;
@@ -198,7 +199,7 @@ final class Dashboard {
         setupCheck.pause();
         root.removeCallbacks(searchRefresh);
         for (int screen = HOME; screen <= HISTORY; screen++) {
-            requests[screen]++;
+            requests.incrementAndGet(screen);
             if (feeds[screen] != null) feeds[screen].hideLoading();
         }
         afterSwipe.clear();
@@ -260,7 +261,7 @@ final class Dashboard {
             pager.showImmediately(page);
             finishSwipe(page);
         }
-        if (page == HISTORY) requests[HISTORY]++;
+        if (page == HISTORY) requests.incrementAndGet(HISTORY);
         page = destination;
         if (page <= SETTINGS) pager.showImmediately(page);
         render();
@@ -485,9 +486,9 @@ final class Dashboard {
                 clearSearch.setVisibility(query.isEmpty() ? View.INVISIBLE : View.VISIBLE);
                 updateHomeHeader();
                 searchSummary.setVisibility(View.GONE);
-                int request = ++requests[HOME];
+                int request = requests.incrementAndGet(HOME);
                 whenTabsIdle(() -> {
-                    if (requests[HOME] == request) feeds[HOME].reset();
+                    if (requests.get(HOME) == request) feeds[HOME].reset();
                 });
                 root.removeCallbacks(searchRefresh);
                 root.postDelayed(searchRefresh, 160);
@@ -674,7 +675,7 @@ final class Dashboard {
         Feed feed = feeds[screen];
         MessageStore.PageKey before = append ? feed.nextPage : null;
         if (append && before == null) return;
-        int request = ++requests[screen];
+        int request = requests.incrementAndGet(screen);
         int limit = append ? PAGE : limits[screen];
         if (feed != null) feed.more.setEnabled(false);
         String term = query, historyTerm = historyQuery;
@@ -686,6 +687,8 @@ final class Dashboard {
             updateRetentionLabel();
         }
         CaptureService.STORAGE.execute(() -> {
+            // Superseded reads should not hold up capture on the shared executor.
+            if (requests.get(screen) != request) return;
             try {
                 MessageStore store = MessageStore.get(activity);
                 switch (screen) {
@@ -749,7 +752,7 @@ final class Dashboard {
 
     private void deliver(int screen, int request, Runnable action) {
         activity.runOnUiThread(() -> whenTabsIdle(() -> {
-            if (active && requests[screen] == request && !activity.isDestroyed()) action.run();
+            if (active && requests.get(screen) == request && !activity.isDestroyed()) action.run();
         }));
     }
 
