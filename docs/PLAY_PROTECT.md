@@ -85,6 +85,13 @@ the file SHA-256 and showed that version 0.3.8 (code 13) was still installed
 after the attempt. This was an attempted in-place update. The separate 0.3.8
 reproduction used Chrome Downloads.
 
+A follow-up attempt opened the same candidate in Files by Google and used
+the standard Android installer. Play Protect displayed the same title and
+this warning body: “This app can request access to sensitive data. This can
+increase the risk of identity theft or financial fraud.” The installed
+version remained 0.3.8 (code 13). This retest records the device's behavior
+at the time of the attempt. The outcome of the appeal is unknown.
+
 | Field | WAView 0.3.9 candidate |
 | --- | --- |
 | Device | Moto G84 5G, Android 15 (API 35) |
@@ -93,7 +100,7 @@ reproduction used Chrome Downloads.
 | APK SHA-256 | `e59a603b6a6b285ebbb65ec9e55d2f676a1f2c147bdb716f5a7d7172423a948c` |
 | Signing certificate SHA-256 | `e37c4cbf4c2c36fdfc2b2a6f7de7216370ac5bb2f25ea505ff45a1a6e157970a` |
 | Source | `133f3ef` |
-| Pending evidence | Country, full warning body, redacted screenshot and Google appeal case ID |
+| Pending evidence | Country, redacted screenshot and case ID if one is available |
 
 Add this paragraph to the appeal above when submitting the reproduction.
 
