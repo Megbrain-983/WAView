@@ -105,5 +105,8 @@ sensitive-data block before installation completed. [Play Protect appeal](PLAY_P
 ## WAView 0.3.9 candidate
 
 Host dashboard, media and backup checks passed. The Android probes compiled,
-and the local APK passed production signature verification. ADB found no
-devices for runtime tests. [Release readiness and manual checks](RELEASE_READINESS_0.3.9.md)
+and the local APK passed production signature verification. The Android
+suite also passed on the Moto G84 5G with Android 15 (API 35), using a signed
+upgrade of the isolated fixture from source revision `e0e8fa9`. The
+runtime checks included preserving the bytes of a corrupted SQLite
+database. [Release readiness and manual checks](RELEASE_READINESS_0.3.9.md)

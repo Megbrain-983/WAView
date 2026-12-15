@@ -56,7 +56,7 @@ def main():
     for line in shell("dumpsys", "battery").splitlines():
         if "powered:" in line or "temperature:" in line:
             print(line.strip(), flush=True)
-    apk = Path("build/WAView.apk")
+    apk = Path("build/release/WAView.apk")
     if apk.is_file():
         print(f"Local release APK size: {apk.stat().st_size} bytes", flush=True)
     try:

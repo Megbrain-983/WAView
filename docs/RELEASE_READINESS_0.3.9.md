@@ -1,7 +1,8 @@
 # WAView 0.3.9 release readiness
 
 **Hold public release.** The local candidate passes host and signing checks.
-Production installation, upgrade, and the Play Protect outcome remain open.
+The isolated Android suite passed on the Moto G84 5G. Production installation,
+upgrade, and the Play Protect outcome remain open.
 
 ## Verification
 
@@ -13,9 +14,10 @@ Production installation, upgrade, and the Play Protect outcome remain open.
 | Passed | Production signing and static upgrade compatibility | Version code 14 follows 13. Package `dev.waview.app`, target SDK 35, min SDK 30. Both APKs verified at API 30 with the pinned production certificate and signing lineage. Candidate alignment, v3 signature, manifest, tag version, permissions and non-debuggable status passed. |
 | Passed | Source and APK security audit | Only the launcher is exported. Only boot-completion permission is requested. The listener filters for WhatsApp and WhatsApp Business before reading previews. Android consent, pause, revoke and folder access controls remain in place. |
 | Failed on 0.3.8 | Public APK from Chrome Downloads | Confirmed Play Protect block on Android 15. An Android 16 block was also reported. See [Play Protect evidence and appeal](PLAY_PROTECT.md). |
-| Unverified | Candidate clean install, production in-place upgrade and affected-device Play Protect retest | ADB reported no connected device, and the host has no emulator images or KVM. Historical 0.3.8 results are in [TESTING.md](TESTING.md). |
-| Unverified | Android regression probes and capture lifecycle | Runtime corruption preservation, duplicate replay, media decode, concurrent operation, low space, reboot, screen-off, process death and OS revocation need device verification. |
-| Unverified | Device memory, ANRs, frame timing, battery and swipe jank | No new device measurements. |
+| Passed | Android regression probes and isolated upgrade | Moto G84 5G, Android 15 (API 35). Both instrumentation runs exited successfully with an upgrade from source revision `e0e8fa9`. Coverage included database corruption preservation, duplicate replay, media decode and playback, interrupted copies, permission disclosure, pause and resume, process restart, and persisted synthetic data. The first UI attempt could not see the app. The notification shade had focus when checked, and the full rerun passed after closing it. |
+| Unverified | Candidate clean install, production in-place upgrade and affected-device Play Protect retest | The Moto G84 had version 0.3.8 (code 13) at the start of testing. Its installed APK hash differed from the public 0.3.8 artifact. Candidate bytes copied to Downloads matched the signed local APK. Historical 0.3.8 results are in [TESTING.md](TESTING.md). |
+| Unverified | Live capture lifecycle | Low free space, reboot, screen-off, ordinary process death and actual OS permission revocation still need live WhatsApp verification. |
+| Measured | Device performance | Cold launch, PSS, query latency, search layout and synthetic capture CPU measured on Android 15. Battery drain, frame timing and long-running ANR behavior remain unverified. |
 | Unverified | Hosted CI | The main and pull request workflow was added. Its host commands passed locally. |
 
 The candidate is under `build/release/WAView.apk` (local only). Its SHA-256
@@ -41,6 +43,28 @@ requests before SQL starts, which this harness does not measure.
 | 100k first history page | 0.13 / 0.14 | 0.26 / 0.29 |
 | 100k deep history page | 0.13 / 0.14 | 0.26 / 0.28 |
 
+### Moto G84 5G comparison
+
+Compared with Stage 5B on the same device model using the existing probe.
+The phone was USB-powered at 31.9 °C. The signed APK measured 278,828 bytes.
+Times are p50 / p95 in ms, except resident memory.
+
+| Metric | Stage 5B, 10k | 0.3.9, 10k | Stage 5B, 100k | 0.3.9, 100k |
+| --- | ---: | ---: | ---: | ---: |
+| Cold initial display | 528.5 / 700 | 343.5 / 467 | 374 / 549 | 334.5 / 363 |
+| Resident PSS, median MiB | 63.4 | 65.7 | 63.3 | 66.0 |
+| Home query | 6.62 / 6.76 | 6.53 / 7.17 | 29.33 / 29.71 | 29.42 / 30.39 |
+| Search query | 20.06 / 20.43 | 20.12 / 20.45 | 90.95 / 95.43 | 88.73 / 90.26 |
+| First history page | 0.60 / 0.63 | 0.53 / 0.60 | 0.73 / 0.84 | 0.56 / 0.67 |
+| Deep history page | 0.61 / 0.66 | 0.56 / 0.64 | 0.74 / 0.82 | 0.60 / 0.66 |
+| Search input to pre-draw | 248.84 / 301.33 | 217.22 / 244.32 | 298.74 / 372.75 | 300.75 / 318.59 |
+
+The two 15-second capture bursts used 221 and 203 ms of process CPU versus
+410 and 289 ms in Stage 5B. Idle windows used 50 and 0 ms versus 9 and 2 ms.
+This single run spans intervening changes and cannot isolate their effects.
+The resident-memory medians rose by 2.3–2.7 MiB. Instrumentation verified
+swipe behavior but did not measure frame timing or battery drain.
+
 ## Device verification before release
 
 1. With Play Protect enabled, try the APK through the normal installer on
@@ -59,6 +83,6 @@ requests before SQL starts, which this harness does not measure.
    Repeat with the screen off and after reboot and ordinary process death.
    Revoke notification access and folder access separately. Verify new
    records stop through the revoked source and saved records still open.
-5. Run `bash tests/check-device-media.sh <serial> --benchmark` on the Moto G84.
-   Compare with Stage 5B. Record frame timing while swiping during search
-   and media loads, plus PSS, ANRs and battery behavior.
+5. Record frame timing while swiping during search and media loads, and
+   measure ANRs and battery drain in a longer unplugged session. The device
+   benchmark above covers the synthetic workload.

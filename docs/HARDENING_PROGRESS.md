@@ -6,8 +6,10 @@
   Official Play Protect appeal evidence is in [PLAY_PROTECT.md](PLAY_PROTECT.md).
 - Phase 2 skips home, history, media and settings reads that become stale
   while queued on the capture/storage executor. Running SQL and query semantics
-  are unchanged. ADB reported no device. Device benchmarks and runtime
-  lifecycle checks remain open.
+  are unchanged. Live capture lifecycle checks remain open.
 - Phase 3 added main and pull request CI. Host checks and probe compilation
   passed. The production-signed 0.3.9 candidate is built locally. See
   [release readiness](RELEASE_READINESS_0.3.9.md) for the hold and device checks.
+- The Moto G84 (Android 15) passed the full Android suite against an isolated
+  signed upgrade from `e0e8fa9`. The 10k and 100k device benchmarks are recorded.
+  The candidate APK is in the phone's Downloads for a normal installer check.
