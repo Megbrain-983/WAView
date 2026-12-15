@@ -12,4 +12,6 @@
   [release readiness](RELEASE_READINESS_0.3.9.md) for the hold and device checks.
 - The Moto G84 (Android 15) passed the full Android suite against an isolated
   signed upgrade from `e0e8fa9`. The 10k and 100k device benchmarks are recorded.
-  The candidate APK is in the phone's Downloads for a normal installer check.
+- The tester reported the Play Protect block opening the signed candidate
+  from Files → Downloads on the Moto G84. ADB confirmed 0.3.8 was still
+  installed. The appeal packet is updated and the public release stays on hold.

@@ -1,8 +1,9 @@
 # WAView 0.3.9 release readiness
 
 **Hold public release.** The local candidate passes host and signing checks.
-The isolated Android suite passed on the Moto G84 5G. Production installation,
-upgrade, and the Play Protect outcome remain open.
+The isolated Android suite passed on the Moto G84 5G. Play Protect blocked
+the production candidate during an attempted upgrade on that phone.
+Production clean installation and upgrade compatibility remain unverified.
 
 ## Verification
 
@@ -15,7 +16,8 @@ upgrade, and the Play Protect outcome remain open.
 | Passed | Source and APK security audit | Only the launcher is exported. Only boot-completion permission is requested. The listener filters for WhatsApp and WhatsApp Business before reading previews. Android consent, pause, revoke and folder access controls remain in place. |
 | Failed on 0.3.8 | Public APK from Chrome Downloads | Confirmed Play Protect block on Android 15. An Android 16 block was also reported. See [Play Protect evidence and appeal](PLAY_PROTECT.md). |
 | Passed | Android regression probes and isolated upgrade | Moto G84 5G, Android 15 (API 35). Both instrumentation runs exited successfully with an upgrade from source revision `e0e8fa9`. Coverage included database corruption preservation, duplicate replay, media decode and playback, interrupted copies, permission disclosure, pause and resume, process restart, and persisted synthetic data. The first UI attempt could not see the app. The notification shade had focus when checked, and the full rerun passed after closing it. |
-| Unverified | Candidate clean install, production in-place upgrade and affected-device Play Protect retest | The Moto G84 had version 0.3.8 (code 13) at the start of testing. Its installed APK hash differed from the public 0.3.8 artifact. Candidate bytes copied to Downloads matched the signed local APK. Historical 0.3.8 results are in [TESTING.md](TESTING.md). |
+| Failed on 0.3.9 | Play Protect check from Files → Downloads | Tester reported “App blocked to protect your device” on the Moto G84. ADB verified the candidate file and confirmed 0.3.8 (code 13) remained installed. [Appeal evidence](PLAY_PROTECT.md) |
+| Unverified | Candidate clean install and production upgrade data retention | The attempted upgrade stopped at Play Protect. The installed 0.3.8 APK hash differed from the public 0.3.8 artifact. Minimum and latest supported runtime checks are still pending. |
 | Unverified | Live capture lifecycle | Low free space, reboot, screen-off, ordinary process death and actual OS permission revocation still need live WhatsApp verification. |
 | Measured | Device performance | Cold launch, PSS, query latency, search layout and synthetic capture CPU measured on Android 15. Battery drain, frame timing and long-running ANR behavior remain unverified. |
 | Unverified | Hosted CI | The main and pull request workflow was added. Its host commands passed locally. |

@@ -51,11 +51,11 @@ separately. [Privacy policy](../PRIVACY.md) · [Google's disclosure guidance](ht
 1. Capture the full warning and a redacted screenshot on the affected device.
    Record its model, OS build, country, and the app that opened the APK. Use
    synthetic data in screenshots of WAView consent and revocation.
-2. Google's appeal form asks for the SHA-256 of the APK uploaded to VirusTotal.
-   Use only the public release APK for that submission and check its reported
-   hash against the table. Enter the developer's contact email and the package
-   name in Google's form. Include the affected device details, warning, and
-   release and privacy links in the supporting information.
+2. Enter the developer's contact email and the package name in Google's form.
+   Include the affected device details, warning, APK hash, and release and
+   privacy links. If the form asks for a VirusTotal SHA-256, use the public
+   0.3.8 APK and check its hash against the table above. Identify 0.3.9 as an
+   unpublished candidate in the supporting information.
    [Google's appeal form](https://support.google.com/googleplay/android-developer/contact/protectappeals)
 3. Retest the same APK through the same installer on the affected device with
    Play Protect enabled before reporting a resolution.
@@ -79,12 +79,30 @@ separately. [Privacy policy](../PRIVACY.md) · [Google's disclosure guidance](ht
 
 ## WAView 0.3.9 evidence
 
-The documented Chrome installation is the confirmed reproduction for 0.3.8.
-The Android 16 report still needs the full warning and installer details.
-Use the blocked APK's exact hash when requesting review. If 0.3.9 also
-triggers the warning, attach its own APK hash, signing certificate, installer,
-OS build, country, warning screenshot, and redacted consent and revocation
-screenshots. Record Google's case ID and the retest outcome here.
+On 2026-12-15, the tester reported **App blocked to protect your device**
+while opening the signed 0.3.9 candidate from Files → Downloads. ADB verified
+the file SHA-256 and showed that version 0.3.8 (code 13) was still installed
+after the attempt. This was an attempted in-place update. The separate 0.3.8
+reproduction used Chrome Downloads.
+
+| Field | WAView 0.3.9 candidate |
+| --- | --- |
+| Device | Moto G84 5G, Android 15 (API 35) |
+| OS build and security patch | `V1TCS35H.88-16-9`, 2026-10-01 |
+| Package and version | `dev.waview.app`, version code `14` |
+| APK SHA-256 | `e59a603b6a6b285ebbb65ec9e55d2f676a1f2c147bdb716f5a7d7172423a948c` |
+| Signing certificate SHA-256 | `e37c4cbf4c2c36fdfc2b2a6f7de7216370ac5bb2f25ea505ff45a1a6e157970a` |
+| Source | `133f3ef` |
+| Pending evidence | Country, full warning body, redacted screenshot and Google appeal case ID |
+
+Add this paragraph to the appeal above when submitting the reproduction.
+
+> The same warning title appeared during an attempted in-place update to
+> the unpublished 0.3.9 candidate (code 14) from Files → Downloads on a Moto
+> G84 5G with Android build V1TCS35H.88-16-9. The device remained on
+> 0.3.8 after the attempt. The candidate uses the same production signing
+> certificate and declares the same permissions. Its SHA-256 is
+> e59a603b6a6b285ebbb65ec9e55d2f676a1f2c147bdb716f5a7d7172423a948c.
 
 The source audit found one exported component, the launcher activity, which
 does not process incoming content. The viewer, notification listener, and
