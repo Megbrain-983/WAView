@@ -76,3 +76,20 @@ separately. [Privacy policy](../PRIVACY.md) · [Google's disclosure guidance](ht
 > or automatic transmission. Users can pause or revoke access and delete
 > local copies. Please review the attached APK identity, warning, and consent
 > flow.
+
+## WAView 0.3.9 evidence
+
+The documented Chrome installation is the confirmed reproduction for 0.3.8.
+The Android 16 report still needs the full warning and installer details.
+Use the blocked APK's exact hash when requesting review. If 0.3.9 also
+triggers the warning, attach its own APK hash, signing certificate, installer,
+OS build, country, warning screenshot, and redacted consent and revocation
+screenshots. Record Google's case ID and the retest outcome here.
+
+The source audit found one exported component, the launcher activity, which
+does not process incoming content. The viewer, notification listener, and
+job services are private. The manifest disables Android app backup. Live
+history is app-private, and the user-initiated encrypted backup uses AES-256-GCM
+with PBKDF2-HMAC-SHA256 (600,000 iterations), a random salt and nonce prefix,
+and an authenticated end record. An exported JSONL or media file is readable
+at the user-selected destination. No new permissions are required.

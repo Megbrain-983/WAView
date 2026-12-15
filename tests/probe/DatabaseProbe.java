@@ -3,9 +3,12 @@ package dev.waview.app;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteDatabaseCorruptException;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -22,11 +25,29 @@ final class DatabaseProbe {
             Files.write(media.toPath(), ProbeProvider.SAMPLE);
             try {
                 for (int version = 1; version <= 4; version++) checkUpgrade(context, media, version);
+                checkCorruptDatabasePreserved(context);
             } finally {
                 Files.deleteIfExists(media.toPath());
             }
             return null;
         }).get(15, TimeUnit.SECONDS);
+    }
+
+    private static void checkCorruptDatabasePreserved(Context context) throws IOException {
+        String name = "synthetic-corrupt.db";
+        context.deleteDatabase(name);
+        File file = context.getDatabasePath(name);
+        byte[] original = new byte[4096];
+        Arrays.fill(original, (byte) 42);
+        Files.write(file.toPath(), original);
+        try (MessageStore store = new MessageStore(context, name)) {
+            store.getWritableDatabase();
+            throw new AssertionError("Corrupt database was silently replaced");
+        } catch (SQLiteDatabaseCorruptException expected) {
+            require(Arrays.equals(original, Files.readAllBytes(file.toPath())), "Corrupt database bytes changed");
+        } finally {
+            context.deleteDatabase(name);
+        }
     }
 
     private static void checkUpgrade(Context context, File media, int version) {

@@ -4,6 +4,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteDatabaseCorruptException;
 import android.database.sqlite.SQLiteOpenHelper;
 
 import java.io.File;
@@ -72,7 +73,11 @@ final class MessageStore extends SQLiteOpenHelper {
     }
 
     MessageStore(Context context, String name) {
-        super(context, name, null, VERSION);
+        // Keep the database and sidecars for recovery. Recreating an empty database would
+        // also make its saved attachments look unreferenced to media recovery.
+        super(context, name, null, VERSION, db -> {
+            throw new SQLiteDatabaseCorruptException("WAView history database is damaged");
+        });
         mediaDir = new File(context.getFilesDir(), "media");
         databaseFile = context.getDatabasePath(name);
         archiveDir = new File(context.getFilesDir(), "archive");
